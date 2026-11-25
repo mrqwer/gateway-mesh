@@ -1,0 +1,112 @@
+package gateway
+
+import (
+	"context"
+
+	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/contrib/instrumentation/github.com/gin-gonic/gin/otelgin"
+	"go.uber.org/zap"
+
+	"github.com/mrqwer/gateway-mesh/internal/gateway/handlers"
+	"github.com/mrqwer/gateway-mesh/internal/gateway/middleware"
+	"github.com/mrqwer/gateway-mesh/pkg/ratelimit"
+	"github.com/mrqwer/gateway-mesh/pkg/registry"
+	"github.com/mrqwer/gateway-mesh/pkg/svcconfig"
+	"github.com/mrqwer/gateway-mesh/pkg/telemetry"
+)
+
+type Gateway struct {
+	Router  *gin.Engine
+	Clients *handlers.ServiceClients
+	Logger  *zap.Logger
+	Config  *svcconfig.Config
+	Consul  *registry.ConsulRegistry
+	redis   *redis.Client
+}
+
+func NewGateway(ctx context.Context, cfg *svcconfig.Config, logger *zap.Logger, metrics *telemetry.Metrics, consul *registry.ConsulRegistry) (*Gateway, error) {
+	clients, err := handlers.NewServiceClients(ctx, consul, logger)
+	if err != nil {
+		return nil, err
+	}
+
+	redisClient := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr})
+	limiter := ratelimit.NewLimiter(redisClient, cfg.RateLimitRPS, cfg.RateLimitBurst)
+
+	router := setupRouter(clients, logger, metrics, cfg, limiter)
+
+	return &Gateway{
+		Router:  router,
+		Clients: clients,
+		Logger:  logger,
+		Config:  cfg,
+		Consul:  consul,
+		redis:   redisClient,
+	}, nil
+}
+
+func (g *Gateway) Close() {
+	if g.Clients != nil {
+		g.Clients.Close()
+	}
+	if g.redis != nil {
+		_ = g.redis.Close()
+	}
+}
+
+func setupRouter(clients *handlers.ServiceClients, logger *zap.Logger, metrics *telemetry.Metrics, cfg *svcconfig.Config, limiter *ratelimit.Limiter) *gin.Engine {
+	router := gin.New()
+
+	router.Use(middleware.Recovery(logger))
+	router.Use(telemetry.RequestIDMiddleware())
+	router.Use(otelgin.Middleware("gateway"))
+	router.Use(metrics.GinMiddleware())
+	router.Use(middleware.GinLogger(logger))
+	router.Use(middleware.CORS(cfg.AllowedOrigins))
+	router.Use(limiter.GinMiddleware(logger))
+
+	router.GET("/health", func(c *gin.Context) {
+		c.JSON(200, gin.H{"status": "OK", "service": "gateway"})
+	})
+	router.GET("/metrics", gin.WrapH(metrics.Handler()))
+
+	api := router.Group("/api/v1")
+	{
+		public := api.Group("/auth")
+		{
+			public.POST("/register", handlers.RegisterUser(clients))
+			public.POST("/login", handlers.LoginUser(clients))
+			public.POST("/refresh", handlers.RefreshToken(clients))
+		}
+
+		protected := api.Group("/")
+		protected.Use(middleware.JWTAuth(cfg.JWTSecret))
+		{
+			protected.GET("/users/me", handlers.GetMyProfile(clients))
+
+			wallets := protected.Group("/wallets")
+			wallets.POST("", handlers.CreateWallet(clients))
+			wallets.GET("/me", handlers.GetMyWallet(clients))
+			wallets.GET("/:id", handlers.GetWallet(clients))
+			wallets.GET("/:id/transactions", handlers.ListWalletTransactions(clients))
+			wallets.POST("/:id/deposit", handlers.DepositToWallet(clients))
+			wallets.POST("/:id/withdraw", handlers.WithdrawFromWallet(clients))
+			wallets.POST("/:id/transfer", handlers.TransferFromWallet(clients))
+
+			invoices := protected.Group("/billing/invoices")
+			invoices.POST("", handlers.CreateInvoice(clients))
+			invoices.GET("", handlers.ListMyInvoices(clients))
+			invoices.GET("/:id", handlers.GetInvoice(clients))
+			invoices.POST("/:id/pay", handlers.PayInvoice(clients))
+
+			protected.GET("/notifications", handlers.ListNotifications(clients))
+
+			reports := protected.Group("/analytics/reports")
+			reports.GET("", handlers.ListReports(clients))
+			reports.GET("/:id", handlers.GetReport(clients))
+		}
+	}
+
+	return router
+}

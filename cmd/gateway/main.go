@@ -4,50 +4,94 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
 	"time"
 
-	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
-	// "github.com/mrqwer/gateway-mesh/internal/gateway"
+	"go.uber.org/zap"
+
 	"github.com/mrqwer/gateway-mesh/internal/gateway"
-	pb "github.com/mrqwer/gateway-mesh/proto/users"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
+	"github.com/mrqwer/gateway-mesh/pkg/registry"
+	"github.com/mrqwer/gateway-mesh/pkg/svcconfig"
+	"github.com/mrqwer/gateway-mesh/pkg/telemetry"
 )
 
 func main() {
-	//  redis
+	ctx := context.Background()
+	cfg := svcconfig.Load("gateway-service")
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	logger, err := telemetry.NewLogger(cfg.ServiceName, cfg.LogLevel, cfg.Environment)
+	if err != nil {
+		log.Fatalf("failed to create logger: %v", err)
+	}
+	defer func() { _ = logger.Sync() }()
 
-	mux := runtime.NewServeMux()
-
-	// gRPC connection options — using insecure for dev only
-	connOpts := []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}
-
-	// ✅ Match exactly the users service address (as in Docker compose or localhost)
-	usersSvcAddr := "localhost:50051" // or "users:50051" if using Docker compose
-
-	if err := pb.RegisterUsersServiceHandlerFromEndpoint(ctx, mux, usersSvcAddr, connOpts); err != nil {
-		log.Fatalf("failed to register gateway handler: %v", err)
+	shutdownTracer, err := telemetry.InitTracer(ctx, cfg.ServiceName, cfg.OTLPEndpoint)
+	if err != nil {
+		logger.Warn("tracing disabled: failed to init otel exporter", zap.Error(err))
+		shutdownTracer = func(context.Context) error { return nil }
 	}
 
-	// ✅ Attach middlewares (JWT + RateLimiter)
-	// handler := gateway.JWTMiddleware(gateway.RateLimitMiddleware(mux))
-	handler := gateway.RateLimitMiddleware(mux)
+	metrics := telemetry.NewMetrics(cfg.ServiceName)
 
-	// handler := mux
+	consul, err := registry.NewConsulRegistry(cfg.ConsulAddress)
+	if err != nil {
+		logger.Fatal("failed to create consul registry", zap.Error(err))
+	}
+
+	httpPort, _ := strconv.Atoi(cfg.HTTPPort)
+	if err := consul.RegisterService("gateway-service-"+cfg.Host, "gateway-service", cfg.Host, httpPort); err != nil {
+		logger.Fatal("failed to register gateway with consul", zap.Error(err))
+	}
+	logger.Info("gateway registered with consul")
+
+	gw, err := gateway.NewGateway(ctx, cfg, logger, metrics, consul)
+	if err != nil {
+		logger.Fatal("failed to create gateway", zap.Error(err))
+	}
+	defer gw.Close()
 
 	server := &http.Server{
-		Addr:         ":8080",
-		Handler:      handler,
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 10 * time.Second,
-		IdleTimeout:  120 * time.Second,
+		Addr:         cfg.HTTPAddr(),
+		Handler:      gw.Router,
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 15 * time.Second,
+		IdleTimeout:  60 * time.Second,
 	}
 
-	log.Println("🚀 API Gateway running on :8080")
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatalf("gateway server failed: %v", err)
+	go func() {
+		logger.Info("gateway listening", zap.String("addr", cfg.HTTPAddr()))
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			logger.Fatal("gateway server failed", zap.Error(err))
+		}
+	}()
+
+	waitForShutdown(server, logger, gw, consul, shutdownTracer)
+}
+
+func waitForShutdown(server *http.Server, logger *zap.Logger, gw *gateway.Gateway, consul *registry.ConsulRegistry, shutdownTracer func(context.Context) error) {
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+
+	logger.Info("shutting down gateway")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	gw.Close()
+
+	if err := server.Shutdown(ctx); err != nil {
+		logger.Error("gateway server forced to shutdown", zap.Error(err))
 	}
+	if err := consul.DeregisterService("gateway-service-" + gw.Config.Host); err != nil {
+		logger.Warn("failed to deregister gateway from consul", zap.Error(err))
+	}
+	if err := shutdownTracer(ctx); err != nil {
+		logger.Warn("tracer shutdown failed", zap.Error(err))
+	}
+
+	logger.Info("gateway shutdown complete")
 }
