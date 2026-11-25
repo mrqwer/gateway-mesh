@@ -1,0 +1,340 @@
+// Package repository implements wallet-service's ledger. Money movement
+// correctness rules (read before touching this file):
+//
+//  1. Every balance change happens inside one DB transaction that also
+//     writes exactly one wallet_transactions row - the balance column is
+//     never trusted as the source of truth by itself, it's always
+//     reconstructable from the ledger.
+//  2. Balance reads use `SELECT ... FOR UPDATE` to take a row lock before
+//     deciding whether a mutation is legal (e.g. sufficient funds), so the
+//     check-then-act sequence can't race with a concurrent mutation on the
+//     same wallet.
+//  3. Transfer locks the two wallets in a fixed order (lower UUID first),
+//     not in "from, to" order, specifically to prevent deadlock: two
+//     concurrent transfers moving money in opposite directions between the
+//     same pair of wallets would otherwise each hold one lock and wait
+//     forever for the other.
+//  4. Every mutation accepts an idempotency key; replaying the same key
+//     against the same wallet returns the original result instead of
+//     applying the change twice - required for safe client-side retries.
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var (
+	ErrNotFound          = errors.New("wallet not found")
+	ErrWalletExists      = errors.New("wallet already exists for this user and currency")
+	ErrInsufficientFunds = errors.New("insufficient funds")
+)
+
+type Wallet struct {
+	ID           string
+	UserID       string
+	Currency     string
+	BalanceCents int64
+}
+
+type Transaction struct {
+	ID                   string
+	WalletID             string
+	Type                 string
+	AmountCents          int64
+	BalanceAfterCents    int64
+	CounterpartyWalletID *string
+	CreatedAt            time.Time
+}
+
+// queryRower is satisfied by both *pgxpool.Pool and pgx.Tx, so helpers can
+// run either standalone or inside an in-flight transaction.
+type queryRower interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+type WalletRepository struct {
+	pool *pgxpool.Pool
+}
+
+func NewWalletRepository(pool *pgxpool.Pool) *WalletRepository {
+	return &WalletRepository{pool: pool}
+}
+
+func (r *WalletRepository) Create(ctx context.Context, userID, currency string) (Wallet, error) {
+	var w Wallet
+	err := r.pool.QueryRow(ctx,
+		`INSERT INTO wallets (user_id, currency, balance_cents) VALUES ($1, $2, 0)
+		 RETURNING id, user_id, currency, balance_cents`,
+		userID, currency,
+	).Scan(&w.ID, &w.UserID, &w.Currency, &w.BalanceCents)
+	if err != nil {
+		if isUniqueViolation(err) {
+			return Wallet{}, ErrWalletExists
+		}
+		return Wallet{}, fmt.Errorf("insert wallet: %w", err)
+	}
+	return w, nil
+}
+
+func (r *WalletRepository) GetByID(ctx context.Context, id string) (Wallet, error) {
+	return r.scanOne(ctx, `SELECT id, user_id, currency, balance_cents FROM wallets WHERE id = $1`, id)
+}
+
+func (r *WalletRepository) GetByUserID(ctx context.Context, userID string) (Wallet, error) {
+	return r.scanOne(ctx, `SELECT id, user_id, currency, balance_cents FROM wallets WHERE user_id = $1 LIMIT 1`, userID)
+}
+
+func (r *WalletRepository) scanOne(ctx context.Context, query string, arg any) (Wallet, error) {
+	var w Wallet
+	err := r.pool.QueryRow(ctx, query, arg).Scan(&w.ID, &w.UserID, &w.Currency, &w.BalanceCents)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Wallet{}, ErrNotFound
+		}
+		return Wallet{}, fmt.Errorf("query wallet: %w", err)
+	}
+	return w, nil
+}
+
+func (r *WalletRepository) List(ctx context.Context) ([]Wallet, error) {
+	rows, err := r.pool.Query(ctx, `SELECT id, user_id, currency, balance_cents FROM wallets ORDER BY id ASC LIMIT 500`)
+	if err != nil {
+		return nil, fmt.Errorf("list wallets: %w", err)
+	}
+	defer rows.Close()
+
+	var wallets []Wallet
+	for rows.Next() {
+		var w Wallet
+		if err := rows.Scan(&w.ID, &w.UserID, &w.Currency, &w.BalanceCents); err != nil {
+			return nil, fmt.Errorf("scan wallet: %w", err)
+		}
+		wallets = append(wallets, w)
+	}
+	return wallets, rows.Err()
+}
+
+func (r *WalletRepository) Deposit(ctx context.Context, walletID string, amountCents int64, idemKey string) (Transaction, error) {
+	dbtx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Transaction{}, fmt.Errorf("begin tx: %w", err)
+	}
+	defer func() { _ = dbtx.Rollback(ctx) }()
+
+	if existing, ok, err := findExistingTx(ctx, dbtx, walletID, idemKey); err != nil {
+		return Transaction{}, err
+	} else if ok {
+		return existing, nil
+	}
+
+	newBalance, err := lockAndAdjust(ctx, dbtx, walletID, amountCents)
+	if err != nil {
+		return Transaction{}, err
+	}
+
+	record, err := insertLedgerRow(ctx, dbtx, walletID, "deposit", amountCents, newBalance, nil, idemKey)
+	if err != nil {
+		return Transaction{}, err
+	}
+
+	if err := dbtx.Commit(ctx); err != nil {
+		return Transaction{}, fmt.Errorf("commit deposit: %w", err)
+	}
+	return record, nil
+}
+
+func (r *WalletRepository) Withdraw(ctx context.Context, walletID string, amountCents int64, idemKey string) (Transaction, error) {
+	dbtx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Transaction{}, fmt.Errorf("begin tx: %w", err)
+	}
+	defer func() { _ = dbtx.Rollback(ctx) }()
+
+	if existing, ok, err := findExistingTx(ctx, dbtx, walletID, idemKey); err != nil {
+		return Transaction{}, err
+	} else if ok {
+		return existing, nil
+	}
+
+	newBalance, err := lockAndAdjust(ctx, dbtx, walletID, -amountCents)
+	if err != nil {
+		return Transaction{}, err
+	}
+
+	record, err := insertLedgerRow(ctx, dbtx, walletID, "withdraw", amountCents, newBalance, nil, idemKey)
+	if err != nil {
+		return Transaction{}, err
+	}
+
+	if err := dbtx.Commit(ctx); err != nil {
+		return Transaction{}, fmt.Errorf("commit withdraw: %w", err)
+	}
+	return record, nil
+}
+
+// Transfer moves amountCents from fromWalletID to toWalletID and returns
+// the transfer_out ledger row (the "from" side), whose BalanceAfterCents
+// is the sender's resulting balance.
+func (r *WalletRepository) Transfer(ctx context.Context, fromWalletID, toWalletID string, amountCents int64, idemKey string) (Transaction, error) {
+	if fromWalletID == toWalletID {
+		return Transaction{}, fmt.Errorf("%w: cannot transfer to the same wallet", ErrInsufficientFunds)
+	}
+
+	dbtx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return Transaction{}, fmt.Errorf("begin tx: %w", err)
+	}
+	defer func() { _ = dbtx.Rollback(ctx) }()
+
+	if existing, ok, err := findExistingTx(ctx, dbtx, fromWalletID, idemKey); err != nil {
+		return Transaction{}, err
+	} else if ok {
+		return existing, nil
+	}
+
+	// Deadlock prevention: always lock wallets in a fixed (lexicographic)
+	// order, never in caller-supplied "from, to" order.
+	firstID, secondID := fromWalletID, toWalletID
+	firstDelta, secondDelta := -amountCents, amountCents
+	if toWalletID < fromWalletID {
+		firstID, secondID = toWalletID, fromWalletID
+		firstDelta, secondDelta = amountCents, -amountCents
+	}
+
+	if _, err := lockAndAdjust(ctx, dbtx, firstID, firstDelta); err != nil {
+		return Transaction{}, err
+	}
+	if _, err := lockAndAdjust(ctx, dbtx, secondID, secondDelta); err != nil {
+		return Transaction{}, err
+	}
+
+	// Both rows are locked+updated; a plain read (no FOR UPDATE needed, we
+	// already hold the locks) gets each side's post-transfer balance for
+	// the ledger rows below.
+	fromBalance, err := currentBalance(ctx, dbtx, fromWalletID)
+	if err != nil {
+		return Transaction{}, err
+	}
+	toBalance, err := currentBalance(ctx, dbtx, toWalletID)
+	if err != nil {
+		return Transaction{}, err
+	}
+
+	outRecord, err := insertLedgerRow(ctx, dbtx, fromWalletID, "transfer_out", amountCents, fromBalance, &toWalletID, idemKey)
+	if err != nil {
+		return Transaction{}, err
+	}
+	if _, err := insertLedgerRow(ctx, dbtx, toWalletID, "transfer_in", amountCents, toBalance, &fromWalletID, idemKey); err != nil {
+		return Transaction{}, err
+	}
+
+	if err := dbtx.Commit(ctx); err != nil {
+		return Transaction{}, fmt.Errorf("commit transfer: %w", err)
+	}
+	return outRecord, nil
+}
+
+func (r *WalletRepository) ListTransactions(ctx context.Context, walletID string) ([]Transaction, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT id, wallet_id, type, amount_cents, balance_after_cents, counterparty_wallet_id, created_at
+		 FROM wallet_transactions WHERE wallet_id = $1 ORDER BY created_at DESC LIMIT 200`,
+		walletID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list transactions: %w", err)
+	}
+	defer rows.Close()
+
+	var txs []Transaction
+	for rows.Next() {
+		var t Transaction
+		if err := rows.Scan(&t.ID, &t.WalletID, &t.Type, &t.AmountCents, &t.BalanceAfterCents, &t.CounterpartyWalletID, &t.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan transaction: %w", err)
+		}
+		txs = append(txs, t)
+	}
+	return txs, rows.Err()
+}
+
+// lockAndAdjust takes a row lock on wallet id, applies delta (positive or
+// negative) and persists the new balance, all still inside the caller's
+// transaction. Returns ErrInsufficientFunds if delta would take the
+// balance negative.
+func lockAndAdjust(ctx context.Context, dbtx pgx.Tx, walletID string, delta int64) (int64, error) {
+	var current int64
+	err := dbtx.QueryRow(ctx, `SELECT balance_cents FROM wallets WHERE id = $1 FOR UPDATE`, walletID).Scan(&current)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, ErrNotFound
+		}
+		return 0, fmt.Errorf("lock wallet: %w", err)
+	}
+
+	newBalance := current + delta
+	if newBalance < 0 {
+		return 0, ErrInsufficientFunds
+	}
+
+	if _, err := dbtx.Exec(ctx, `UPDATE wallets SET balance_cents = $1 WHERE id = $2`, newBalance, walletID); err != nil {
+		return 0, fmt.Errorf("update balance: %w", err)
+	}
+	return newBalance, nil
+}
+
+func currentBalance(ctx context.Context, dbtx pgx.Tx, walletID string) (int64, error) {
+	var balance int64
+	if err := dbtx.QueryRow(ctx, `SELECT balance_cents FROM wallets WHERE id = $1`, walletID).Scan(&balance); err != nil {
+		return 0, fmt.Errorf("read balance: %w", err)
+	}
+	return balance, nil
+}
+
+func findExistingTx(ctx context.Context, q queryRower, walletID, idemKey string) (Transaction, bool, error) {
+	if idemKey == "" {
+		return Transaction{}, false, nil
+	}
+	var t Transaction
+	err := q.QueryRow(ctx,
+		`SELECT id, wallet_id, type, amount_cents, balance_after_cents, counterparty_wallet_id, created_at
+		 FROM wallet_transactions WHERE wallet_id = $1 AND idempotency_key = $2`,
+		walletID, idemKey,
+	).Scan(&t.ID, &t.WalletID, &t.Type, &t.AmountCents, &t.BalanceAfterCents, &t.CounterpartyWalletID, &t.CreatedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Transaction{}, false, nil
+		}
+		return Transaction{}, false, fmt.Errorf("check idempotency: %w", err)
+	}
+	return t, true, nil
+}
+
+func insertLedgerRow(ctx context.Context, dbtx pgx.Tx, walletID, txType string, amountCents, balanceAfter int64, counterparty *string, idemKey string) (Transaction, error) {
+	var key *string
+	if idemKey != "" {
+		key = &idemKey
+	}
+
+	var t Transaction
+	err := dbtx.QueryRow(ctx,
+		`INSERT INTO wallet_transactions (wallet_id, type, amount_cents, balance_after_cents, counterparty_wallet_id, idempotency_key)
+		 VALUES ($1, $2, $3, $4, $5, $6)
+		 RETURNING id, wallet_id, type, amount_cents, balance_after_cents, counterparty_wallet_id, created_at`,
+		walletID, txType, amountCents, balanceAfter, counterparty, key,
+	).Scan(&t.ID, &t.WalletID, &t.Type, &t.AmountCents, &t.BalanceAfterCents, &t.CounterpartyWalletID, &t.CreatedAt)
+	if err != nil {
+		return Transaction{}, fmt.Errorf("insert ledger row: %w", err)
+	}
+	return t, nil
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
