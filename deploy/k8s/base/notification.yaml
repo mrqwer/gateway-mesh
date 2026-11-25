@@ -1,0 +1,83 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-service
+  namespace: gateway-mesh
+  labels:
+    app.kubernetes.io/name: notification-service
+    app.kubernetes.io/part-of: gateway-mesh
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: notification-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: notification-service
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001}
+      containers:
+        - name: notification-service
+          image: gateway-mesh-notification-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {containerPort: 50055, name: grpc}
+            - {containerPort: 8005, name: http}
+          envFrom:
+            - configMapRef: {name: app-config}
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: app-secrets, key: POSTGRES_PASSWORD}}
+            - name: DATABASE_URL
+              value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres:5432/notification_db?sslmode=disable"
+          readinessProbe:
+            httpGet: {path: /health, port: 8005}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: 8005}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 96Mi}
+            limits: {cpu: 500m, memory: 192Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification-service
+  namespace: gateway-mesh
+spec:
+  selector:
+    app.kubernetes.io/name: notification-service
+  ports:
+    - {name: grpc, port: 50055, targetPort: 50055}
+    - {name: http, port: 8005, targetPort: 8005}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: notification-service
+  namespace: gateway-mesh
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: notification-service}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: notification-service
+  namespace: gateway-mesh
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: notification-service}
+  # Kafka consumer: replicas beyond the domain-events topic's partition
+  # count (3, see kafka-init-job.yaml) sit idle inside this consumer
+  # group - raise the topic's partition count before raising maxReplicas
+  # past that (see docs/OPERATIONS.md §6).
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}

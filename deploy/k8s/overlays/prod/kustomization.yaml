@@ -1,0 +1,33 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: gateway-mesh
+
+resources:
+  - ../../base
+
+# Prod: base replica counts/HPA ranges are already sized for real traffic
+# (see deploy/k8s/README.md); this overlay adds the headroom base
+# intentionally leaves out for a laptop-scale dev cluster - larger resource
+# requests on the two hot-path services, and a reminder to replace the
+# placeholder Ingress host and Secret values before applying for real.
+patches:
+  - target: {kind: Deployment, name: gateway-service}
+    patch: |
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests: {cpu: 500m, memory: 256Mi}
+          limits: {cpu: 2, memory: 512Mi}
+  - target: {kind: Deployment, name: wallet-service}
+    patch: |
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value:
+          requests: {cpu: 500m, memory: 256Mi}
+          limits: {cpu: 2, memory: 512Mi}
+  - target: {kind: Ingress, name: gateway-mesh}
+    patch: |
+      - op: replace
+        path: /spec/rules/0/host
+        value: REPLACE_ME.your-real-domain.example

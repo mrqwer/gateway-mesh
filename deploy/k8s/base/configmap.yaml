@@ -1,0 +1,24 @@
+# Shared, non-secret config every app service reads (pkg/svcconfig.Load).
+# SERVICE_HOST/GRPC_PORT/HTTP_PORT are deliberately NOT set here - they
+# default correctly as long as each Service's name matches the Consul
+# service name it self-registers as ("wallet-service", etc, see each
+# service's own Deployment) and its container port matches
+# pkg/svcconfig's defaultPorts map. One fewer thing to keep in sync.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: gateway-mesh
+data:
+  ENVIRONMENT: "production"
+  LOG_LEVEL: "info"
+  CONSUL_ADDRESS: "consul:8500"
+  KAFKA_BROKERS: "kafka:9092"
+  KAFKA_EVENTS_TOPIC: "domain-events"
+  REDIS_ADDR: "redis:6379"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "jaeger:4317"
+  ALLOWED_ORIGINS: "*"
+  RATE_LIMIT_RPS: "100"
+  RATE_LIMIT_BURST: "50"
+  JWT_ACCESS_TTL_MIN: "15"
+  JWT_REFRESH_TTL_HOURS: "168"

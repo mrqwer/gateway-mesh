@@ -1,0 +1,64 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: gateway-mesh
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: gateway-mesh
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - secret.yaml
+  - postgres.yaml
+  - redis.yaml
+  - consul.yaml
+  - kafka.yaml
+  - kafka-init-job.yaml
+  - jaeger.yaml
+  - prometheus.yaml
+  - grafana.yaml
+  - gateway.yaml
+  - auth.yaml
+  - user.yaml
+  - wallet.yaml
+  - billing.yaml
+  - notification.yaml
+  - analytics.yaml
+  - ingress.yaml
+
+# config/ holds COPIES of deploy/observability/ and deploy/postgres/
+# (docker-compose's canonical source, mounted there directly as bind
+# mounts). They can't just be referenced in place with "../../observability/
+# ..." - kustomize's default LoadRestrictions refuses to read files outside
+# a kustomization's own root directory (a real security control, not an
+# arbitrary limit: it stops a kustomization from silently pulling in
+# arbitrary files elsewhere on disk). Keep these two copies in sync by
+# hand when you change alerting rules, the dashboard, or the DB init
+# script - small, low-frequency files, so this is a deliberate, bounded
+# trade-off rather than solving it with a symlink or a build step.
+#
+# The generated ConfigMap names get a content hash suffix that kustomize
+# automatically propagates into every Deployment/StatefulSet that
+# references them (see postgres.yaml, prometheus.yaml, grafana.yaml) - a
+# config change here triggers a clean rolling restart of exactly the pods
+# that mount it, for free.
+configMapGenerator:
+  - name: postgres-init
+    files:
+      - config/init-databases.sql
+  - name: prometheus-config
+    files:
+      - config/prometheus.yml
+      - config/alert_rules.yml
+  - name: grafana-datasources
+    files:
+      - config/grafana/provisioning/datasources/prometheus.yml
+  - name: grafana-dashboard-provisioning
+    files:
+      - config/grafana/provisioning/dashboards/dashboards.yml
+  - name: grafana-dashboards
+    files:
+      - config/grafana/dashboards/gateway-mesh-overview.json

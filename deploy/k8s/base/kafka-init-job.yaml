@@ -1,0 +1,29 @@
+# One-shot topic provisioning, same as docker-compose's kafka-init
+# service. Kubernetes has no native "depends_on: service completed
+# successfully" the way Compose does, so this is NOT wired as a hard
+# blocker in front of the app Deployments below - apply it first
+# (`kubectl apply -k` applies in the order kustomization.yaml lists
+# resources, and this file is listed before the app services), but if a
+# service pod starts before the topic exists, that's a soft failure: event
+# publish attempts log a warning and the request they're part of still
+# succeeds (see internal/*/service - publishing is deliberately
+# best-effort, never blocking the caller), and the next publish attempt
+# after this Job completes succeeds normally. No pod restart needed.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-init
+  namespace: gateway-mesh
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: kafka-init
+          image: apache/kafka:3.9.0
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
+                --create --if-not-exists --topic domain-events --partitions 3 --replication-factor 1

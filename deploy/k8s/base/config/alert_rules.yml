@@ -1,0 +1,41 @@
+groups:
+  - name: gateway-mesh-slo
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 30s
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.job }} is down"
+          description: "Prometheus has not been able to scrape {{ $labels.job }} for 30s."
+
+      - alert: HighHTTPErrorRate
+        # Error budget: >5% of gateway requests returning 5xx over 5m.
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m]))
+          / sum(rate(http_requests_total[5m])) > 0.05
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Gateway 5xx error rate above 5%"
+          description: "{{ $value | humanizePercentage }} of requests failed with 5xx over the last 5m."
+
+      - alert: HighHTTPLatencyP99
+        # Latency SLO: p99 request duration under 1s.
+        expr: |
+          histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket[5m])) by (le)) > 1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Gateway p99 latency above 1s"
+          description: "p99 latency is {{ $value }}s over the last 5m."
+
+      - alert: HighGRPCErrorRate
+        expr: |
+          sum(rate(grpc_requests_total{code!="OK"}[5m])) by (service)
+          / sum(rate(grpc_requests_total[5m])) by (service) > 0.1
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.service }} gRPC error rate above 10%"
+          description: "{{ $value | humanizePercentage }} of unary RPCs on {{ $labels.service }} are failing."

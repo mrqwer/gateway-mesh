@@ -1,0 +1,81 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: analytics-service
+  namespace: gateway-mesh
+  labels:
+    app.kubernetes.io/name: analytics-service
+    app.kubernetes.io/part-of: gateway-mesh
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: analytics-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: analytics-service
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001}
+      containers:
+        - name: analytics-service
+          image: gateway-mesh-analytics-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {containerPort: 50056, name: grpc}
+            - {containerPort: 8006, name: http}
+          envFrom:
+            - configMapRef: {name: app-config}
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: app-secrets, key: POSTGRES_PASSWORD}}
+            - name: DATABASE_URL
+              value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres:5432/analytics_db?sslmode=disable"
+          readinessProbe:
+            httpGet: {path: /health, port: 8006}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: 8006}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 96Mi}
+            limits: {cpu: 500m, memory: 192Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: analytics-service
+  namespace: gateway-mesh
+spec:
+  selector:
+    app.kubernetes.io/name: analytics-service
+  ports:
+    - {name: grpc, port: 50056, targetPort: 50056}
+    - {name: http, port: 8006, targetPort: 8006}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: analytics-service
+  namespace: gateway-mesh
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: analytics-service}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: analytics-service
+  namespace: gateway-mesh
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: analytics-service}
+  # Same partition-count ceiling as notification-service - see its HPA
+  # comment and docs/OPERATIONS.md §6.
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}

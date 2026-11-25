@@ -1,0 +1,50 @@
+# Single-node Consul, kept as the service discovery mechanism exactly as
+# in docker-compose (see docs/ARCHITECTURE.md §11 for why this isn't
+# replaced by native k8s Service DNS here: every service's Go code calls
+# pkg/registry/pkg/resilience.DiscoverAndDial, which speaks to Consul's
+# API - swapping that for k8s DNS resolution is an application code
+# change, out of scope for infra-only manifests).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: consul
+  namespace: gateway-mesh
+  labels:
+    app.kubernetes.io/name: consul
+    app.kubernetes.io/part-of: gateway-mesh
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: consul
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: consul
+    spec:
+      containers:
+        - name: consul
+          image: consul:1.15
+          args: ["agent", "-server", "-bootstrap", "-ui", "-client=0.0.0.0"]
+          ports:
+            - containerPort: 8500
+              name: http
+          readinessProbe:
+            httpGet: {path: /v1/status/leader, port: 8500}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: consul
+  namespace: gateway-mesh
+spec:
+  selector:
+    app.kubernetes.io/name: consul
+  ports:
+    - port: 8500
+      targetPort: 8500

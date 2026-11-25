@@ -1,0 +1,47 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: gateway-mesh
+
+resources:
+  - ../../base
+
+# Dev: single replica everywhere (no HA needed on a dev cluster/kind/minikube),
+# smaller resource footprint, verbose logging. HPAs are left in place but
+# with minReplicas=maxReplicas=1 so they're effectively no-ops until you
+# want to exercise autoscaling locally too.
+patches:
+  - target: {kind: Deployment, name: gateway-service}
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target: {kind: Deployment, name: wallet-service}
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target: {kind: HorizontalPodAutoscaler, name: gateway-service}
+    patch: |
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 1
+  - target: {kind: HorizontalPodAutoscaler, name: wallet-service}
+    patch: |
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 1
+  - target: {kind: ConfigMap, name: app-config}
+    patch: |
+      - op: replace
+        path: /data/LOG_LEVEL
+        value: debug
+      - op: replace
+        path: /data/ENVIRONMENT
+        value: development

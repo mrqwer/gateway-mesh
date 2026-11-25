@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: billing-service
+  namespace: gateway-mesh
+  labels:
+    app.kubernetes.io/name: billing-service
+    app.kubernetes.io/part-of: gateway-mesh
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: billing-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: billing-service
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001}
+      containers:
+        - name: billing-service
+          image: gateway-mesh-billing-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {containerPort: 50054, name: grpc}
+            - {containerPort: 8004, name: http}
+          envFrom:
+            - configMapRef: {name: app-config}
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: app-secrets, key: POSTGRES_PASSWORD}}
+            - name: DATABASE_URL
+              value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres:5432/billing_db?sslmode=disable"
+          readinessProbe:
+            httpGet: {path: /health, port: 8004}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: 8004}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 150m, memory: 96Mi}
+            limits: {cpu: 750m, memory: 192Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: billing-service
+  namespace: gateway-mesh
+spec:
+  selector:
+    app.kubernetes.io/name: billing-service
+  ports:
+    - {name: grpc, port: 50054, targetPort: 50054}
+    - {name: http, port: 8004, targetPort: 8004}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: billing-service
+  namespace: gateway-mesh
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: billing-service}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: billing-service
+  namespace: gateway-mesh
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: billing-service}
+  minReplicas: 1
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}
