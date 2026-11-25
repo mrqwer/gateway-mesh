@@ -1,0 +1,165 @@
+// Package svcconfig is the single environment-first config loader used by
+// every service in the mesh (gateway included). It replaces the three
+// divergent loaders the repo used to have (pkg/config, internal/auth/config,
+// an inline struct in cmd/user) with one 12-factor implementation: every
+// setting comes from the environment, with defaults sane enough to run the
+// whole stack with nothing but `docker compose up`.
+package svcconfig
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// defaultPorts is the static service -> (grpc, http) port map. Docker
+// Compose and Kubernetes both rely on these being stable so service
+// discovery config doesn't need a port per environment.
+var defaultPorts = map[string][2]string{
+	"gateway-service":      {"", "8080"},
+	"auth-service":         {"50051", "8001"},
+	"user-service":         {"50052", "8002"},
+	"wallet-service":       {"50053", "8003"},
+	"billing-service":      {"50054", "8004"},
+	"notification-service": {"50055", "8005"},
+	"analytics-service":    {"50056", "8006"},
+}
+
+type Config struct {
+	ServiceName string
+	Host        string
+	GRPCPort    string
+	HTTPPort    string // health + /metrics
+	Environment string
+	LogLevel    string
+
+	ConsulAddress string
+
+	DatabaseURL string
+
+	KafkaBrokers     []string
+	KafkaEventsTopic string
+
+	RedisAddr string
+
+	JWTSecret      string
+	JWTAccessTTL   time.Duration
+	JWTRefreshTTL  time.Duration
+	AllowedOrigins []string
+	RateLimitRPS   int
+	RateLimitBurst int
+
+	OTLPEndpoint string
+}
+
+// Load builds config for serviceName. Every field has a default that makes
+// the service boot standalone; docker-compose/k8s override via env vars.
+func Load(serviceName string) *Config {
+	ports := defaultPorts[serviceName]
+
+	cfg := &Config{
+		ServiceName: serviceName,
+		Host:        getString("SERVICE_HOST", serviceName),
+		GRPCPort:    getString("GRPC_PORT", ports[0]),
+		HTTPPort:    getString("HTTP_PORT", ports[1]),
+		Environment: getString("ENVIRONMENT", "development"),
+		LogLevel:    getString("LOG_LEVEL", "info"),
+
+		ConsulAddress: getString("CONSUL_ADDRESS", "127.0.0.1:8500"),
+
+		// Database-per-service: each service gets its own physical database
+		// (not just its own tables) so there is no shared schema_migrations
+		// bookkeeping table to collide over and no way to accidentally join
+		// across service boundaries at the SQL level. The default derives
+		// the DB name from the service ("wallet-service" -> "wallet_db") so
+		// `go run ./cmd/wallet` works against a local Postgres with zero
+		// config; docker-compose sets DATABASE_URL explicitly per service
+		// for clarity anyway.
+		DatabaseURL: getString("DATABASE_URL", defaultDatabaseURL(serviceName)),
+
+		KafkaBrokers:     splitCSV(getString("KAFKA_BROKERS", "localhost:9092")),
+		KafkaEventsTopic: getString("KAFKA_EVENTS_TOPIC", "domain-events"),
+
+		RedisAddr: getString("REDIS_ADDR", "localhost:6379"),
+
+		JWTSecret:      getString("JWT_SECRET", "dev-secret-change-me"),
+		JWTAccessTTL:   getDuration("JWT_ACCESS_TTL_MIN", 15*time.Minute, time.Minute),
+		JWTRefreshTTL:  getDuration("JWT_REFRESH_TTL_HOURS", 168*time.Hour, time.Hour),
+		AllowedOrigins: splitCSV(getString("ALLOWED_ORIGINS", "*")),
+		RateLimitRPS:   getInt("RATE_LIMIT_RPS", 100),
+		RateLimitBurst: getInt("RATE_LIMIT_BURST", 50),
+
+		OTLPEndpoint: getString("OTEL_EXPORTER_OTLP_ENDPOINT", "localhost:4317"),
+	}
+
+	return cfg
+}
+
+// GRPCAddr returns the bindable ":<port>" address for the gRPC listener.
+func (c *Config) GRPCAddr() string { return ":" + c.GRPCPort }
+
+// HTTPAddr returns the bindable ":<port>" address for the health/metrics listener.
+func (c *Config) HTTPAddr() string { return ":" + c.HTTPPort }
+
+func getString(key, fallback string) string {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	return v
+}
+
+func getInt(key string, fallback int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return fallback
+	}
+	return n
+}
+
+// getDuration reads key as a plain integer in `unit` (e.g. minutes),
+// matching the *_MIN / *_HOURS env var naming used across the stack.
+func getDuration(key string, fallback time.Duration, unit time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return fallback
+	}
+	return time.Duration(n) * unit
+}
+
+func splitCSV(value string) []string {
+	items := strings.Split(value, ",")
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		trimmed := strings.TrimSpace(item)
+		if trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return []string{"*"}
+	}
+	return out
+}
+
+func defaultDatabaseURL(serviceName string) string {
+	dbName := strings.TrimSuffix(serviceName, "-service") + "_db"
+	return fmt.Sprintf("postgres://postgres:password@localhost:5432/%s?sslmode=disable", dbName)
+}
+
+// ConsulServiceName returns the canonical consul registration name for a
+// well-known downstream (e.g. "user" -> "user-service"). Kept centralized
+// so every caller agrees on naming instead of hand-typing string literals.
+func ConsulServiceName(domain string) string {
+	return fmt.Sprintf("%s-service", domain)
+}
