@@ -1,0 +1,243 @@
+# API Reference
+
+All client traffic goes through the gateway at `http://localhost:8080` (local
+docker-compose) or your cluster's ingress. Domain services are not reachable
+directly from outside the mesh — see `docs/ARCHITECTURE.md` §2.
+
+## Conventions
+
+- **Auth**: `Authorization: Bearer <access_token>` on every route under `/api/v1/`
+  except `/api/v1/auth/*`.
+- **Content type**: `application/json` for every request body.
+- **Idempotency**: mutation endpoints that move money or trigger a side effect twice
+  being dangerous (`deposit`, `withdraw`, `transfer`, `pay`) accept an
+  `Idempotency-Key` header. Replaying the same key against the same resource returns
+  the original result instead of repeating the effect. Omitting it still works, it
+  just isn't safe to blindly retry — always send one for any client that might retry
+  on timeout.
+- **Money**: every amount is an integer number of minor units (cents for USD), never
+  a float — this is deliberate; float arithmetic on money is a classic source of
+  off-by-a-cent bugs. `amount_cents: 1500` = $15.00.
+- **Errors**: every non-2xx response has the shape
+
+  ```json
+  { "error": { "code": "NOT_FOUND", "message": "wallet not found", "request_id": "..." } }
+  ```
+
+  `request_id` matches the `X-Request-ID` response header and every log line for
+  that request across every service it touched (grep for it in `docker compose
+  logs`). See the code table below.
+
+| HTTP | `code` | Meaning |
+|---|---|---|
+| 400 | `INVALID_ARGUMENT` | malformed body/field |
+| 401 | `UNAUTHENTICATED` | missing/invalid/expired token, or wrong credentials |
+| 403 | `PERMISSION_DENIED` | valid token, but not the owner of this resource |
+| 404 | `NOT_FOUND` | resource does not exist |
+| 409 | `ALREADY_EXISTS` \| `FAILED_PRECONDITION` | duplicate resource, or a state conflict (insufficient funds, invoice not open) |
+| 429 | `RATE_LIMITED` | per-IP token bucket exhausted (`pkg/ratelimit`) |
+| 500 | `INTERNAL` | unexpected server error — message is always generic, never the raw cause (see `pkg/apperr`) |
+| 502/503/504 | `UPSTREAM_UNAVAILABLE` \| `UPSTREAM_TIMEOUT` | a downstream service is down or the circuit breaker is open |
+
+## Auth
+
+### `POST /api/v1/auth/register`
+Public. Creates a user and immediately signs them in (registration returns a
+`user_id`, not tokens — call `login` right after, or see note below).
+
+```json
+// request
+{ "name": "Ada Lovelace", "email": "ada@example.com", "password": "at-least-8-chars" }
+// 201
+{ "user_id": "8e10bd58-..." }
+// 409 if email already registered
+```
+
+### `POST /api/v1/auth/login`
+Public.
+
+```json
+// request
+{ "email": "ada@example.com", "password": "at-least-8-chars" }
+// 200
+{ "access_token": "eyJ...", "refresh_token": "eyJ..." }
+// 401 on wrong email OR wrong password (deliberately the same error - see
+// docs/ARCHITECTURE.md and internal/auth/service/service.go ErrInvalidCredentials;
+// distinguishing them would let a client enumerate registered emails)
+```
+
+Access tokens expire in 15 minutes by default (`JWT_ACCESS_TTL_MIN`), refresh tokens
+in 7 days (`JWT_REFRESH_TTL_HOURS`).
+
+### `POST /api/v1/auth/refresh`
+Public (the refresh token itself is the credential).
+
+```json
+// request
+{ "refresh_token": "eyJ..." }
+// 200
+{ "access_token": "eyJ..." }
+// 401 if expired/invalid
+```
+
+## Users
+
+### `GET /api/v1/users/me`
+Auth required. Returns the caller's own profile — there is no "get user by ID"
+route exposed publicly; you can only ever look up yourself through the gateway.
+
+```json
+// 200
+{ "id": "...", "name": "Ada Lovelace", "email": "ada@example.com" }
+```
+
+## Wallets
+
+Every route below except `POST /wallets` and `GET /wallets/me` takes a wallet
+`:id` in the path and enforces **ownership**: the gateway fetches the wallet first
+and 403s unless `wallet.user_id == caller`. A wallet ID alone is never authorization
+to touch it.
+
+### `POST /api/v1/wallets`
+Creates a wallet for the caller. One wallet per `(user, currency)` — a second
+`POST` with the same currency for the same user is `409 ALREADY_EXISTS`.
+
+```json
+// request
+{ "currency": "USD" }
+// 201
+{ "id": "...", "user_id": "...", "currency": "USD", "balance_cents": 0 }
+```
+
+### `GET /api/v1/wallets/me`
+The caller's own wallet (shortcut for "I don't know my wallet ID yet").
+
+### `GET /api/v1/wallets/{id}`
+```json
+{ "id": "...", "user_id": "...", "currency": "USD", "balance_cents": 8000 }
+```
+
+### `POST /api/v1/wallets/{id}/deposit`
+Idempotency-Key recommended.
+```json
+// request
+{ "amount_cents": 5000 }
+// 200
+{ "transaction_id": "...", "status": "completed", "new_balance_cents": 13000 }
+```
+
+### `POST /api/v1/wallets/{id}/withdraw`
+Same shape as deposit. `409 FAILED_PRECONDITION` ("insufficient funds") if the
+withdrawal would take the balance negative — the check and the debit happen
+atomically (`SELECT ... FOR UPDATE`), so this is race-safe under concurrent
+withdrawals from the same wallet.
+
+### `POST /api/v1/wallets/{id}/transfer`
+```json
+// request
+{ "to_wallet_id": "...", "amount_cents": 1000 }
+// 200 - new_balance_cents is the SENDER's resulting balance
+{ "transaction_id": "...", "status": "completed", "new_balance_cents": 4500 }
+```
+
+### `GET /api/v1/wallets/{id}/transactions`
+The full ledger for this wallet, newest first.
+```json
+{
+  "transactions": [
+    { "id": "...", "type": "deposit", "amount_cents": 5000, "balance_after_cents": 13000,
+      "counterparty_wallet_id": "", "created_at": "2026-09-20T21:37:31Z" }
+  ]
+}
+```
+`type` is one of `deposit`, `withdraw`, `transfer_out`, `transfer_in`.
+`counterparty_wallet_id` is set only for transfers.
+
+## Billing
+
+### `POST /api/v1/billing/invoices`
+Creates an invoice for the caller.
+```json
+// request
+{ "amount_cents": 1500, "currency": "USD", "description": "Monthly subscription" }
+// 201
+{ "id": "...", "user_id": "...", "amount_cents": 1500, "currency": "USD",
+  "status": "open", "description": "Monthly subscription", "created_at": "..." }
+```
+
+### `GET /api/v1/billing/invoices`
+Lists the caller's own invoices (server-side filtered by `user_id`, unlike
+notifications below).
+
+### `GET /api/v1/billing/invoices/{id}`
+Owner-only (403 otherwise).
+
+### `POST /api/v1/billing/invoices/{id}/pay`
+Charges the given wallet — the gateway verifies **both** the invoice and the wallet
+belong to the caller before forwarding the request, so you can never pay someone
+else's invoice, or pay your own invoice out of someone else's wallet.
+Idempotency-Key strongly recommended: this is a cross-service saga
+(billing → wallet), and the key is what makes a retried call after a
+partial-failure crash safe (see `docs/ARCHITECTURE.md` §4).
+
+```json
+// request
+{ "wallet_id": "..." }
+// 200
+{ "id": "...", "status": "paid", ... }
+// 409 FAILED_PRECONDITION if the invoice isn't "open" (already paid/cancelled)
+// whatever error the wallet debit produced (e.g. 409 insufficient funds) otherwise
+```
+
+## Notifications
+
+### `GET /api/v1/notifications`
+Auth required, but **not** filtered by the caller — returns recent notifications
+across all users. This is a known, documented gap: the underlying gRPC contract
+(`proto/notification/notification.proto`) doesn't carry a `user_id` filter yet.
+Adding one is a small, additive proto change (see `docs/ARCHITECTURE.md` §11).
+Notifications are created asynchronously by the notification-service's Kafka
+consumer (welcome messages on registration, payment confirmations on invoice
+payment) — expect a short delay (typically well under a second) after the
+triggering action before a new notification shows up here.
+
+```json
+{ "notifications": [
+  { "id": "...", "user_id": "...", "message": "Payment received: 15.00 USD. Thank you!", "status": "sent" }
+] }
+```
+
+## Analytics
+
+Read-only aggregate metrics, populated asynchronously the same way as
+notifications.
+
+### `GET /api/v1/analytics/reports`
+```json
+{ "reports": [
+  { "id": "2026-09-20:revenue_cents", "type": "revenue_cents",
+    "data": "{\"date\":\"2026-09-20\",\"value_cents\":1500,\"count\":1}" }
+] }
+```
+Known metric names: `signups`, `revenue_cents`, `wallet_tx_deposit`,
+`wallet_tx_withdraw`, `wallet_tx_transfer_out` (transfers only count once, on the
+sender's side).
+
+### `GET /api/v1/analytics/reports/{id}`
+`id` is always a value copied from a `ListReports` response
+(`"<YYYY-MM-DD>:<metric_name>"`), never constructed by hand.
+
+## Operational endpoints (every service, not just the gateway)
+
+- `GET /health` — liveness/readiness (`{"status":"OK","service":"<name>"}`)
+- `GET /metrics` — Prometheus exposition format
+
+## gRPC contracts
+
+Every domain service's wire contract is the source of truth for what the gateway
+above is actually calling — see `proto/<service>/<service>.proto`. The HTTP shapes
+above are the gateway's own translation, not a 1:1 mirror of the gRPC messages (e.g.
+gRPC uses `int64` cents fields with explicit names, the gateway sometimes renames
+or flattens). If you're building a new consumer of a domain service directly
+(bypassing the gateway, e.g. from within the mesh), read the `.proto` file, not this
+document.
