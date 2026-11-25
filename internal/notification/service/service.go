@@ -1,0 +1,75 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"go.uber.org/zap"
+
+	"github.com/mrqwer/gateway-mesh/internal/notification/repository"
+	"github.com/mrqwer/gateway-mesh/pkg/events"
+)
+
+type NotificationService struct {
+	repo   *repository.NotificationRepository
+	logger *zap.Logger
+}
+
+func NewNotificationService(repo *repository.NotificationRepository, logger *zap.Logger) *NotificationService {
+	return &NotificationService{repo: repo, logger: logger}
+}
+
+func (s *NotificationService) GetNotification(ctx context.Context, id string) (repository.Notification, error) {
+	return s.repo.GetByID(ctx, id)
+}
+
+func (s *NotificationService) ListNotifications(ctx context.Context, userID string) ([]repository.Notification, error) {
+	return s.repo.List(ctx, userID)
+}
+
+// HandleEvent is the Kafka consumer entry point (see pkg/eventbus.Handler).
+// It only reacts to event types it understands and ignores the rest -
+// additive, forward-compatible with new event types this consumer hasn't
+// been taught about yet.
+func (s *NotificationService) HandleEvent(ctx context.Context, env events.Envelope) error {
+	switch env.Type {
+	case events.TypeUserRegistered:
+		var p events.UserRegisteredPayload
+		if err := json.Unmarshal(env.Data, &p); err != nil {
+			return fmt.Errorf("decode user.registered payload: %w", err)
+		}
+		return s.notify(ctx, p.UserID, "email",
+			fmt.Sprintf("Welcome %s! Your account is ready.", p.Name), env.ID)
+
+	case events.TypeInvoicePaid:
+		var p events.InvoicePaidPayload
+		if err := json.Unmarshal(env.Data, &p); err != nil {
+			return fmt.Errorf("decode billing.invoice_paid payload: %w", err)
+		}
+		return s.notify(ctx, p.UserID, "email",
+			fmt.Sprintf("Payment received: %.2f %s. Thank you!", float64(p.AmountCents)/100, p.Currency), env.ID)
+
+	case events.TypeInvoicePaymentFailed:
+		var p events.InvoicePaymentFailedPayload
+		if err := json.Unmarshal(env.Data, &p); err != nil {
+			return fmt.Errorf("decode billing.invoice_payment_failed payload: %w", err)
+		}
+		return s.notify(ctx, p.UserID, "email",
+			fmt.Sprintf("We couldn't process a payment on invoice %s: %s", p.InvoiceID, p.Reason), env.ID)
+
+	default:
+		return nil // not interesting to this consumer
+	}
+}
+
+func (s *NotificationService) notify(ctx context.Context, userID, channel, message, eventID string) error {
+	created, err := s.repo.Create(ctx, userID, channel, message, eventID)
+	if err != nil {
+		return err
+	}
+	if created {
+		s.logger.Info("notification sent", zap.String("user_id", userID), zap.String("channel", channel))
+	}
+	return nil
+}
