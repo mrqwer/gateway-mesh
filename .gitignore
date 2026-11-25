@@ -1,2 +1,6 @@
 third_party
 note.txt
+.env
+bin/
+/tmp/
+*.log

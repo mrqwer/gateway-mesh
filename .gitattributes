@@ -1,0 +1,4 @@
+*.go text
+*.proto text
+*.md text
+
