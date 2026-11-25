@@ -1,0 +1,26 @@
+# Single parameterized Dockerfile for every service in the mesh (gateway
+# included - it's just another ./cmd/* binary, no special-casing needed).
+# docker-compose passes SERVICE_NAME as a build arg per service.
+FROM golang:1.25-alpine AS builder
+
+WORKDIR /app
+
+# Dependencies are vendored (vendor/) so the build never depends on module
+# proxy availability - hermetic, reproducible, and immune to registry
+# outages. See docs/ARCHITECTURE.md "Dependency management".
+COPY . .
+
+ARG SERVICE_NAME
+RUN test -n "$SERVICE_NAME" || (echo "SERVICE_NAME build arg is required" && exit 1)
+RUN CGO_ENABLED=0 GOOS=linux go build -mod=vendor -trimpath -ldflags="-s -w" -o /out/service ./cmd/${SERVICE_NAME}
+
+FROM alpine:3.20
+ARG HTTP_PROXY
+ARG HTTPS_PROXY
+RUN apk add --no-cache ca-certificates tzdata && \
+    adduser -D -u 10001 svc
+WORKDIR /app
+COPY --from=builder /out/service .
+USER svc
+
+ENTRYPOINT ["./service"]

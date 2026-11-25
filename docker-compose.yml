@@ -1,195 +1,211 @@
-version: "3.9"
+name: gateway-mesh
+
+x-service-env: &service-env
+  env_file:
+    - .env
+  restart: unless-stopped
+
+x-healthcheck-defaults: &healthcheck-defaults
+  interval: 5s
+  timeout: 3s
+  retries: 20
 
 services:
-  # ───────────────────────────
-  # Infrastructure
-  # ───────────────────────────
-  postgres:
-    image: postgres:16
-    container_name: postgres
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: password
-      POSTGRES_DB: novapay
-    ports:
-      - "5432:5432"
-    volumes:
-      - pg_data:/var/lib/postgresql/data
-    networks:
-      - backend
-    restart: always
-
-  redis:
-    image: redis:7
-    container_name: redis
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    networks:
-      - backend
-    restart: always
+  # ---------------- Control plane / data plane infra ----------------
 
   consul:
-    image: consul:1.16
-    container_name: consul
-    command: agent -dev -client=0.0.0.0
+    image: consul:1.15
+    container_name: gateway-mesh-consul
     ports:
       - "8500:8500"
-    networks:
-      - backend
-    restart: always
+    command: agent -server -bootstrap -ui -client=0.0.0.0
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8500/v1/status/leader"]
 
-  # ───────────────────────────
-  # Core Services
-  # ───────────────────────────
-  users:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        SERVICE: users
-    container_name: users-service
-    depends_on:
-      - redis
-      - postgres
-      - consul
-    environment:
-      - REDIS_ADDR=redis:6379
-      - DATABASE_URL=postgres://postgres:password@postgres:5432/novapay?sslmode=disable
-      - CONSUL_ADDR=consul:8500
-    networks:
-      - backend
+  postgres:
+    image: postgres:15
+    container_name: gateway-mesh-postgres
+    env_file: .env
     ports:
-      - "50051:50051"
-    restart: on-failure
+      - "15432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./deploy/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
 
-  gateway:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        SERVICE: gateway
-    container_name: gateway-service
-    depends_on:
-      - users
-      - redis
-      - consul
+  redis:
+    image: redis:7-alpine
+    container_name: gateway-mesh-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "redis-cli", "ping"]
+
+  kafka:
+    image: apache/kafka:3.9.0
+    container_name: gateway-mesh-kafka
+    ports:
+      - "9092:9092"
     environment:
-      - USERS_SERVICE_ADDR=users:50051
-      - REDIS_ADDR=redis:6379
-      - CONSUL_ADDR=consul:8500
-    networks:
-      - backend
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      # Deliberately off: real deployments provision topics explicitly
+      # (below, kafka-init) rather than implicitly on first produce, which
+      # turns a topic-name typo into a silent phantom topic instead of an
+      # error.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      CLUSTER_ID: gWmesh0KRaftClusterID1
+    healthcheck:
+      <<: *healthcheck-defaults
+      retries: 30
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 || exit 1"]
+
+  kafka-init:
+    image: apache/kafka:3.9.0
+    container_name: gateway-mesh-kafka-init
+    depends_on:
+      kafka: {condition: service_healthy}
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
+          --create --if-not-exists --topic domain-events --partitions 3 --replication-factor 1
+        echo "topic ready"
+
+  # ---------------- Observability ----------------
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.60
+    container_name: gateway-mesh-jaeger
+    ports:
+      - "16686:16686" # UI
+      - "4317:4317"   # OTLP gRPC receiver
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: gateway-mesh-prometheus
+    ports:
+      - "19090:9090"
+    volumes:
+      - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/observability/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: gateway-mesh-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin
+    volumes:
+      - ./deploy/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+
+  # ---------------- Application services ----------------
+
+  gateway-service:
+    <<: *service-env
+    build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: gateway}}
+    container_name: gateway-mesh-gateway
     ports:
       - "8080:8080"
-    restart: on-failure
-
-  billing:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        SERVICE: billing
-    container_name: billing-service
     depends_on:
-      - redis
-      - postgres
-      - consul
-    environment:
-      - REDIS_ADDR=redis:6379
-      - DATABASE_URL=postgres://postgres:password@postgres:5432/novapay?sslmode=disable
-      - CONSUL_ADDR=consul:8500
-    networks:
-      - backend
-    ports:
-      - "50052:50052"
-    restart: on-failure
+      consul: {condition: service_healthy}
+      auth-service: {condition: service_started}
+      user-service: {condition: service_started}
+      wallet-service: {condition: service_started}
+      billing-service: {condition: service_started}
+      notification-service: {condition: service_started}
+      analytics-service: {condition: service_started}
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
 
-  transaction:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        SERVICE: transaction
-    container_name: transaction-service
+  auth-service:
+    <<: *service-env
+    build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: auth}}
+    container_name: gateway-mesh-auth
     depends_on:
-      - redis
-      - postgres
-      - consul
-    environment:
-      - REDIS_ADDR=redis:6379
-      - DATABASE_URL=postgres://postgres:password@postgres:5432/novapay?sslmode=disable
-      - CONSUL_ADDR=consul:8500
-    networks:
-      - backend
-    ports:
-      - "50054:50054"
-    restart: on-failure
+      consul: {condition: service_healthy}
+      user-service: {condition: service_started}
 
-  notification:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        SERVICE: notification
-    container_name: notification-service
+  user-service:
+    <<: *service-env
+    build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: user}}
+    container_name: gateway-mesh-user
+    environment:
+      - DATABASE_URL=postgres://postgres:password@postgres:5432/user_db?sslmode=disable
     depends_on:
-      - redis
-      - consul
-    environment:
-      - REDIS_ADDR=redis:6379
-      - CONSUL_ADDR=consul:8500
-    networks:
-      - backend
-    ports:
-      - "50053:50053"
-    restart: on-failure
+      consul: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
 
-  analytics:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        SERVICE: analytics
-    container_name: analytics-service
+  wallet-service:
+    <<: *service-env
+    build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: wallet}}
+    container_name: gateway-mesh-wallet
+    environment:
+      - DATABASE_URL=postgres://postgres:password@postgres:5432/wallet_db?sslmode=disable
     depends_on:
-      - redis
-      - postgres
-      - consul
-    environment:
-      - REDIS_ADDR=redis:6379
-      - DATABASE_URL=postgres://postgres:password@postgres:5432/novapay?sslmode=disable
-      - CONSUL_ADDR=consul:8500
-    networks:
-      - backend
-    ports:
-      - "50055:50055"
-    restart: on-failure
+      consul: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
 
-  # ───────────────────────────
-  # Reverse Proxy (optional)
-  # ───────────────────────────
-  traefik:
-    image: traefik:v2.10
-    container_name: traefik
-    command:
-      - --providers.docker
-      - --entrypoints.web.address=:80
-      - --api.insecure=true
-    ports:
-      - "80:80"
-      - "8081:8080"
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-    networks:
-      - backend
-    restart: always
+  billing-service:
+    <<: *service-env
+    build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: billing}}
+    container_name: gateway-mesh-billing
+    environment:
+      - DATABASE_URL=postgres://postgres:password@postgres:5432/billing_db?sslmode=disable
+    depends_on:
+      consul: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
+      wallet-service: {condition: service_started}
+
+  notification-service:
+    <<: *service-env
+    build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: notification}}
+    container_name: gateway-mesh-notification
+    environment:
+      - DATABASE_URL=postgres://postgres:password@postgres:5432/notification_db?sslmode=disable
+    depends_on:
+      consul: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
+
+  analytics-service:
+    <<: *service-env
+    build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: analytics}}
+    container_name: gateway-mesh-analytics
+    environment:
+      - DATABASE_URL=postgres://postgres:password@postgres:5432/analytics_db?sslmode=disable
+    depends_on:
+      consul: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
 
 volumes:
-  redis_data:
-  pg_data:
-
-networks:
-  backend:
-    driver: bridge
+  postgres_data:

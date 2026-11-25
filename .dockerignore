@@ -1,0 +1,9 @@
+.git
+bin/
+third_party/
+docs/
+deploy/
+loadtest/
+scripts/
+*.md
+.env
