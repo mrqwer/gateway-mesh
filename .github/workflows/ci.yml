@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  GO_VERSION: "1.25"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+          args: --timeout=5m
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - name: go vet
+        run: go vet ./...
+      - name: go build (all services)
+        run: go build ./...
+      - name: go test -race
+        run: go test ./... -race -count=1 -v
+
+  docker-build:
+    runs-on: ubuntu-latest
+    needs: [test]
+    strategy:
+      matrix:
+        service: [gateway, auth, user, wallet, billing, notification, analytics]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ${{ matrix.service }} image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.service
+          build-args: SERVICE_NAME=${{ matrix.service }}
+          push: false
+          tags: gateway-mesh-${{ matrix.service }}-service:ci
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  security-scan:
+    runs-on: ubuntu-latest
+    needs: [docker-build]
+    strategy:
+      matrix:
+        service: [gateway, auth, user, wallet, billing, notification, analytics]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ${{ matrix.service }} image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.service
+          build-args: SERVICE_NAME=${{ matrix.service }}
+          push: false
+          load: true
+          tags: gateway-mesh-${{ matrix.service }}-service:ci
+      - name: Trivy vulnerability scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: gateway-mesh-${{ matrix.service }}-service:ci
+          format: table
+          severity: CRITICAL,HIGH
+          exit-code: "0" # report only - flip to "1" once the image baseline is clean enough to gate merges

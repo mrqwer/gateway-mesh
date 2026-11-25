@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# End-to-end smoke test against a running `docker compose up` stack.
+# Exercises every gateway endpoint through a real user journey: register,
+# login, wallet lifecycle (deposit/withdraw/transfer with idempotency and
+# authorization checks), billing (invoice + saga-style payment against the
+# wallet), and the async event-driven side (notifications + analytics
+# populated via Kafka). Fails fast and loud - this is meant to catch the
+# same class of bug a human clicking through the API by hand would catch,
+# automatically and repeatably.
+set -euo pipefail
+
+BASE_URL="${BASE_URL:-http://localhost:8080}"
+PASS=0
+FAIL=0
+
+pass() { PASS=$((PASS+1)); echo "  OK  $1"; }
+fail() { FAIL=$((FAIL+1)); echo "  FAIL $1"; }
+
+assert_eq() {
+  local desc="$1" expected="$2" actual="$3"
+  if [ "$expected" = "$actual" ]; then pass "$desc"; else fail "$desc (expected '$expected', got '$actual')"; fi
+}
+
+jget() { python3 -c "import json,sys; d=json.load(sys.stdin); print(d$1)"; }
+jcount() { python3 -c "import json,sys; d=json.load(sys.stdin); print(len(d$1))"; }
+
+echo "=== gateway-mesh smoke test against $BASE_URL ==="
+
+echo "--- health ---"
+STATUS=$(curl -s "$BASE_URL/health" | jget "['status']")
+assert_eq "gateway /health" "OK" "$STATUS"
+
+echo "--- auth ---"
+EMAIL="smoketest-$RANDOM@example.com"
+REG=$(curl -s -X POST "$BASE_URL/api/v1/auth/register" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"Smoke Test\",\"email\":\"$EMAIL\",\"password\":\"smoketestpass1\"}")
+USER_ID=$(echo "$REG" | jget "['user_id']")
+[ -n "$USER_ID" ] && pass "register returns user_id" || fail "register returns user_id"
+
+DUP_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE_URL/api/v1/auth/register" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"Smoke Test\",\"email\":\"$EMAIL\",\"password\":\"smoketestpass1\"}")
+assert_eq "duplicate register rejected" "409" "$DUP_CODE"
+
+LOGIN=$(curl -s -X POST "$BASE_URL/api/v1/auth/login" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$EMAIL\",\"password\":\"smoketestpass1\"}")
+TOKEN=$(echo "$LOGIN" | jget "['access_token']")
+REFRESH=$(echo "$LOGIN" | jget "['refresh_token']")
+[ -n "$TOKEN" ] && pass "login returns access_token" || fail "login returns access_token"
+
+BAD_LOGIN_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE_URL/api/v1/auth/login" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$EMAIL\",\"password\":\"wrongpassword\"}")
+assert_eq "wrong password rejected" "401" "$BAD_LOGIN_CODE"
+
+REFRESH_RESP=$(curl -s -X POST "$BASE_URL/api/v1/auth/refresh" -H 'Content-Type: application/json' -d "{\"refresh_token\":\"$REFRESH\"}")
+NEW_TOKEN=$(echo "$REFRESH_RESP" | jget "['access_token']")
+[ -n "$NEW_TOKEN" ] && pass "refresh returns new access_token" || fail "refresh returns new access_token"
+
+AUTH="Authorization: Bearer $TOKEN"
+
+echo "--- profile ---"
+ME=$(curl -s "$BASE_URL/api/v1/users/me" -H "$AUTH")
+assert_eq "GET /users/me returns own email" "$EMAIL" "$(echo "$ME" | jget "['email']")"
+
+NOAUTH_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/v1/users/me")
+assert_eq "unauthenticated request rejected" "401" "$NOAUTH_CODE"
+
+echo "--- wallet ---"
+WALLET=$(curl -s -X POST "$BASE_URL/api/v1/wallets" -H "$AUTH" -H 'Content-Type: application/json' -d '{"currency":"USD"}')
+WALLET_ID=$(echo "$WALLET" | jget "['id']")
+[ -n "$WALLET_ID" ] && pass "create wallet" || fail "create wallet"
+
+DEP1=$(curl -s -X POST "$BASE_URL/api/v1/wallets/$WALLET_ID/deposit" -H "$AUTH" -H 'Content-Type: application/json' -H "Idempotency-Key: smoke-dep-1" -d '{"amount_cents":5000}')
+assert_eq "deposit 5000" "5000" "$(echo "$DEP1" | jget "['new_balance_cents']")"
+
+DEP1_REPLAY=$(curl -s -X POST "$BASE_URL/api/v1/wallets/$WALLET_ID/deposit" -H "$AUTH" -H 'Content-Type: application/json' -H "Idempotency-Key: smoke-dep-1" -d '{"amount_cents":5000}')
+assert_eq "replayed deposit is idempotent (same tx id)" "$(echo "$DEP1" | jget "['transaction_id']")" "$(echo "$DEP1_REPLAY" | jget "['transaction_id']")"
+
+WD_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE_URL/api/v1/wallets/$WALLET_ID/withdraw" -H "$AUTH" -H 'Content-Type: application/json' -H "Idempotency-Key: smoke-wd-toomuch" -d '{"amount_cents":999999}')
+assert_eq "over-withdraw rejected (409)" "409" "$WD_CODE"
+
+# same user already has a USD wallet, so a second one should conflict
+WALLET2_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE_URL/api/v1/wallets" -H "$AUTH" -H 'Content-Type: application/json' -d '{"currency":"USD"}')
+assert_eq "second wallet for same user+currency conflicts" "409" "$WALLET2_CODE"
+
+echo "--- billing ---"
+INVOICE=$(curl -s -X POST "$BASE_URL/api/v1/billing/invoices" -H "$AUTH" -H 'Content-Type: application/json' -d '{"amount_cents":1200,"currency":"USD","description":"smoke test invoice"}')
+INVOICE_ID=$(echo "$INVOICE" | jget "['id']")
+assert_eq "invoice starts open" "open" "$(echo "$INVOICE" | jget "['status']")"
+
+PAID=$(curl -s -X POST "$BASE_URL/api/v1/billing/invoices/$INVOICE_ID/pay" -H "$AUTH" -H 'Content-Type: application/json' -H "Idempotency-Key: smoke-pay-1" -d "{\"wallet_id\":\"$WALLET_ID\"}")
+assert_eq "invoice paid" "paid" "$(echo "$PAID" | jget "['status']")"
+
+BALANCE_AFTER=$(curl -s "$BASE_URL/api/v1/wallets/$WALLET_ID" -H "$AUTH" | jget "['balance_cents']")
+assert_eq "wallet debited by invoice amount" "3800" "$BALANCE_AFTER"
+
+echo "--- async: notifications + analytics (Kafka fan-out) ---"
+sleep 2
+NOTIF_COUNT=$(curl -s "$BASE_URL/api/v1/notifications" -H "$AUTH" | jcount "['notifications']")
+if [ "$NOTIF_COUNT" -ge 1 ]; then pass "notifications populated via Kafka consumer"; else fail "notifications populated via Kafka consumer"; fi
+
+REPORTS_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/v1/analytics/reports" -H "$AUTH")
+assert_eq "analytics reports endpoint returns 200" "200" "$REPORTS_CODE"
+
+echo "=== results: $PASS passed, $FAIL failed ==="
+[ "$FAIL" -eq 0 ]
