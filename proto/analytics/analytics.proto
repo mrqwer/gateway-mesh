@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package analytics;
+option go_package = "github.com/mrqwer/gateway-mesh/proto/analytics";
+
+import "google/api/annotations.proto";
+
+service AnalyticsService {
+  rpc GetReport(GetReportRequest) returns (GetReportResponse) {
+    option (google.api.http) = {
+      get: "/v1/analytics/{id}"
+    };
+  }
+
+  rpc ListReports(ListReportsRequest) returns (ListReportsResponse) {
+    option (google.api.http) = {
+      get: "/v1/analytics"
+    };
+  }
+}
+
+// Messages
+message GetReportRequest {
+  string id = 1;
+}
+
+message GetReportResponse {
+  string id = 1;
+  string type = 2;
+  string data = 3;
+}
+
+message ListReportsRequest {}
+
+message ListReportsResponse {
+  repeated GetReportResponse reports = 1;
+}
+

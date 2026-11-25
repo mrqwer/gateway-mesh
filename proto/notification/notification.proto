@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package notification;
+option go_package = "github.com/mrqwer/gateway-mesh/proto/notification";
+
+import "google/api/annotations.proto";
+
+service NotificationService {
+  rpc GetNotification(GetNotificationRequest) returns (GetNotificationResponse) {
+    option (google.api.http) = {
+      get: "/v1/notifications/{id}"
+    };
+  }
+
+  rpc ListNotifications(ListNotificationsRequest) returns (ListNotificationsResponse) {
+    option (google.api.http) = {
+      get: "/v1/notifications"
+    };
+  }
+}
+
+// Messages
+message GetNotificationRequest {
+  string id = 1;
+}
+
+message GetNotificationResponse {
+  string id = 1;
+  string user_id = 2;
+  string message = 3;
+  string status = 4;
+}
+
+message ListNotificationsRequest {}
+
+message ListNotificationsResponse {
+  repeated GetNotificationResponse notifications = 1;
+}
+

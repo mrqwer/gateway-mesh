@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package user;
+option go_package = "github.com/mrqwer/gateway-mesh/proto/user";
+
+import "google/api/annotations.proto";
+
+service UserService {
+  // CreateUser provisions a new user record. Password is hashed here (bcrypt) -
+  // user-service is the sole owner of credential storage.
+  rpc CreateUser(CreateUserRequest) returns (UserResponse) {
+    option (google.api.http) = {
+      post: "/v1/users"
+    };
+  }
+
+  // Simple unary RPC
+  rpc GetUser(GetUserRequest) returns (GetUserResponse) {
+    option (google.api.http) = {
+      get: "/v1/users/{id}"
+    };
+  }
+
+  // List users
+  rpc ListUsers(ListUsersRequest) returns (ListUsersResponse) {
+    option (google.api.http) = {
+      get: "/v1/users"
+    };
+  }
+
+  rpc GetUserByEmail(GetUserByEmailRequest) returns (UserResponse) {
+    option (google.api.http) = {
+      get: "/v1/users/email/{email}"
+    };
+  }
+}
+
+// Messages
+message CreateUserRequest {
+  string name = 1;
+  string email = 2;
+  string password = 3;
+}
+
+message GetUserRequest {
+  string id = 1;
+}
+
+message GetUserResponse {
+  string id = 1;
+  string name = 2;
+  string email = 3;
+}
+
+message ListUsersRequest {
+  int32 page_size = 1;
+  string page_token = 2;
+}
+
+message ListUsersResponse {
+  repeated GetUserResponse users = 1;
+  string next_page_token = 2;
+}
+
+message GetUserByEmailRequest {
+  string email = 1;
+}
+
+message UserResponse {
+  string id = 1;
+  string name = 2;
+  string email = 3;
+  string password_hash = 4;
+}
