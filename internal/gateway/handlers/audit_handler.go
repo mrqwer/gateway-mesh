@@ -11,6 +11,7 @@ import (
 
 	"github.com/mrqwer/gateway-mesh/pkg/apperr"
 	"github.com/mrqwer/gateway-mesh/proto/audit"
+	"github.com/mrqwer/gateway-mesh/proto/recon"
 )
 
 // verifyTimeout: Verify scans the whole chain, longer than requestTimeout.
@@ -47,5 +48,23 @@ func ListAuditEvents(clients *ServiceClients) gin.HandlerFunc {
 			items = append(items, gin.H{"seq": e.Seq, "event": json.RawMessage(e.Record), "hash": e.Hash})
 		}
 		c.JSON(http.StatusOK, gin.H{"events": items})
+	}
+}
+
+// RunRecon reconciles on demand (it also runs every RECON_INTERVAL_SECONDS).
+func RunRecon(clients *ServiceClients) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), verifyTimeout)
+		defer cancel()
+		r, err := clients.Recon.Run(ctx, &recon.RunRequest{})
+		if err != nil {
+			apperr.Write(c, err)
+			return
+		}
+		items := make([]gin.H, 0, len(r.Discrepancies))
+		for _, d := range r.Discrepancies {
+			items = append(items, gin.H{"check": d.Check, "id": d.Id, "expected_cents": d.ExpectedCents, "actual_cents": d.ActualCents})
+		}
+		c.JSON(http.StatusOK, gin.H{"ran_at": r.RanAt, "checked": r.Checked, "discrepancies": items})
 	}
 }

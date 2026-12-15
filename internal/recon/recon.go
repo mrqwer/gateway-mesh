@@ -1,0 +1,190 @@
+// Package recon cross-checks money records across services. It reads
+// other services' databases directly, read-only.
+// ponytail: that is the reporting path, not the service path - in
+// production point the *_DATABASE_URLs at read replicas. Each run scans
+// everything; switch to per-day windows once the ledger is large.
+package recon
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	reconpb "github.com/mrqwer/gateway-mesh/proto/recon"
+)
+
+type Sources struct {
+	Wallet, Payments, Fx *pgxpool.Pool
+}
+
+type Service struct {
+	reconpb.UnimplementedReconServiceServer
+	src         Sources
+	logger      *zap.Logger
+	discrepancy *prometheus.GaugeVec
+	lastSuccess prometheus.Gauge
+}
+
+func New(src Sources, reg prometheus.Registerer, logger *zap.Logger) *Service {
+	s := &Service{
+		src:    src,
+		logger: logger,
+		discrepancy: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "recon_discrepancies", Help: "Records whose ledger effect disagrees with their owning service, by check.",
+		}, []string{"check"}),
+		lastSuccess: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "recon_last_success_timestamp_seconds", Help: "When reconciliation last completed.",
+		}),
+	}
+	reg.MustRegister(s.discrepancy, s.lastSuccess)
+	return s
+}
+
+// Loop reconciles every interval until ctx ends.
+func (s *Service) Loop(interval time.Duration) func(context.Context) {
+	return func(ctx context.Context) {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			if _, err := s.Run(ctx, &reconpb.RunRequest{}); err != nil && ctx.Err() == nil {
+				s.logger.Error("reconciliation failed", zap.Error(err))
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}
+}
+
+func (s *Service) Run(ctx context.Context, _ *reconpb.RunRequest) (*reconpb.Report, error) {
+	rep, err := s.run(ctx)
+	if err != nil {
+		s.logger.Error("reconciliation failed", zap.Error(err))
+		return nil, status.Error(codes.Internal, "reconciliation failed")
+	}
+	counts := map[string]int{"topups": 0, "payouts": 0, "fx": 0, "balances": 0}
+	for _, d := range rep.Discrepancies {
+		counts[d.Check]++
+		s.logger.Error("recon discrepancy", zap.String("check", d.Check), zap.String("id", d.Id),
+			zap.Int64("expected_cents", d.ExpectedCents), zap.Int64("actual_cents", d.ActualCents))
+	}
+	for check, n := range counts {
+		s.discrepancy.WithLabelValues(check).Set(float64(n))
+	}
+	s.lastSuccess.SetToCurrentTime()
+	return rep, nil
+}
+
+func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
+	// Owners first, ledger second, and only ledger rows older than the
+	// start: anything an owner calls settled already has its ledger rows,
+	// and ledger rows of records the owners have not seen yet are ignored.
+	cutoff := time.Now()
+	topExp, topFlight, err := expectations(ctx, s.src.Payments,
+		`SELECT id::text, status, amount_cents FROM payments`, map[string]bool{"completed": true}, map[string]bool{"captured": true})
+	if err != nil {
+		return nil, fmt.Errorf("payments: %w", err)
+	}
+	poExp, poFlight, err := expectations(ctx, s.src.Payments,
+		`SELECT id::text, status, amount_cents FROM payouts`, map[string]bool{"completed": true},
+		map[string]bool{"pending": true, "debited": true, "reversing": true})
+	if err != nil {
+		return nil, fmt.Errorf("payouts: %w", err)
+	}
+	fxExp, fxFlight, err := expectations(ctx, s.src.Fx,
+		`SELECT id::text, CASE WHEN transaction_id IS NOT NULL THEN 'executed'
+		                       WHEN from_wallet_id IS NOT NULL THEN 'claimed' ELSE 'open' END, amount_out_cents FROM quotes`,
+		map[string]bool{"executed": true}, map[string]bool{"claimed": true})
+	if err != nil {
+		return nil, fmt.Errorf("fx: %w", err)
+	}
+
+	topAct, poAct, fxAct := map[string]int64{}, map[string]int64{}, map[string]int64{}
+	rows, _ := s.src.Wallet.Query(ctx,
+		`SELECT idempotency_key, type, amount_cents FROM wallet_transactions
+		 WHERE created_at < $1 AND (idempotency_key LIKE 'payment:%' OR idempotency_key LIKE 'payout:%'
+		    OR idempotency_key LIKE 'payout-reversal:%' OR (idempotency_key LIKE 'fx:%' AND type = 'exchange_out'))`, cutoff)
+	var key, typ string
+	var amount int64
+	_, err = pgx.ForEachRow(rows, []any{&key, &typ, &amount}, func() error {
+		prefix, id, _ := strings.Cut(key, ":")
+		switch prefix {
+		case "payment":
+			topAct[id] += amount
+		case "payout":
+			poAct[id] += amount
+		case "payout-reversal":
+			poAct[id] -= amount
+		case "fx":
+			fxAct[id] += amount
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("ledger: %w", err)
+	}
+
+	rep := &reconpb.Report{RanAt: cutoff.UTC().Format(time.RFC3339), Checked: map[string]int64{
+		"topups": int64(len(topExp) + len(topFlight)), "payouts": int64(len(poExp) + len(poFlight)), "fx": int64(len(fxExp) + len(fxFlight)),
+	}}
+	add := func(check string, ms []Mismatch) {
+		for _, m := range ms {
+			rep.Discrepancies = append(rep.Discrepancies, &reconpb.Discrepancy{Check: check, Id: m.ID, ExpectedCents: m.Expected, ActualCents: m.Actual})
+		}
+	}
+	add("topups", Diff(topExp, topAct, topFlight))
+	add("payouts", Diff(poExp, poAct, poFlight))
+	add("fx", Diff(fxExp, fxAct, fxFlight))
+
+	// Inside wallet-service: every balance equals its own ledger (one
+	// snapshot, so no in-flight problem).
+	rows, _ = s.src.Wallet.Query(ctx,
+		`SELECT w.id::text, coalesce(l.s, 0), w.balance_cents FROM wallets w
+		 LEFT JOIN (SELECT wallet_id, sum(CASE WHEN type IN ('deposit','transfer_in','exchange_in') THEN amount_cents ELSE -amount_cents END) s
+		            FROM wallet_transactions GROUP BY wallet_id) l ON l.wallet_id = w.id
+		 WHERE w.balance_cents <> coalesce(l.s, 0)`)
+	var id string
+	var ledger, balance, n int64
+	_, err = pgx.ForEachRow(rows, []any{&id, &ledger, &balance}, func() error {
+		add("balances", []Mismatch{{ID: id, Expected: ledger, Actual: balance}})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("balances: %w", err)
+	}
+	if err := s.src.Wallet.QueryRow(ctx, `SELECT count(*) FROM wallets`).Scan(&n); err != nil {
+		return nil, fmt.Errorf("balances: %w", err)
+	}
+	rep.Checked["balances"] = n
+	return rep, nil
+}
+
+// expectations reads (id, status, amount) rows: settled statuses expect
+// their amount in the ledger, in-flight ones are skipped, everything else
+// expects nothing (absent = 0).
+func expectations(ctx context.Context, db *pgxpool.Pool, query string, settled, inFlight map[string]bool) (map[string]int64, map[string]bool, error) {
+	exp, flight := map[string]int64{}, map[string]bool{}
+	rows, _ := db.Query(ctx, query)
+	var id, st string
+	var amount int64
+	_, err := pgx.ForEachRow(rows, []any{&id, &st, &amount}, func() error {
+		switch {
+		case settled[st]:
+			exp[id] = amount
+		case inFlight[st]:
+			flight[id] = true
+		}
+		return nil
+	})
+	return exp, flight, err
+}

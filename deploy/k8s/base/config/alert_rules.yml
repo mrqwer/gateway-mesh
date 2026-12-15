@@ -39,3 +39,21 @@ groups:
         annotations:
           summary: "{{ $labels.service }} gRPC error rate above 10%"
           description: "{{ $value | humanizePercentage }} of unary RPCs on {{ $labels.service }} are failing."
+
+  - name: gateway-mesh-money
+    rules:
+      - alert: ReconciliationDiscrepancy
+        expr: max by (check) (recon_discrepancies) > 0
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "Money records disagree ({{ $labels.check }})"
+          description: "recon-service found {{ $value }} {{ $labels.check }} records whose wallet ledger effect differs from their owning service for 10m. Run GET /api/v1/admin/recon for ids; see docs/OPERATIONS.md."
+
+      - alert: ReconciliationNotRunning
+        expr: time() - max(recon_last_success_timestamp_seconds) > 1800
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Reconciliation has not completed for 30m"
+          description: "Discrepancies would go unnoticed. Check recon-service logs."

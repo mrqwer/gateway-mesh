@@ -85,3 +85,10 @@ scrape_configs:
         type: A
         port: 8010
         refresh_interval: 5s
+
+  - job_name: recon-service
+    dns_sd_configs:
+      - names: ["recon-service"]
+        type: A
+        port: 8011
+        refresh_interval: 5s

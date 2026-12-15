@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package recon;
+option go_package = "github.com/mrqwer/gateway-mesh/proto/recon";
+
+// ReconService cross-checks money records owned by different services: what
+// payments, payouts and fx believe happened must match the wallet ledger,
+// and every wallet balance must equal its ledger sum.
+service ReconService {
+  rpc Run(RunRequest) returns (Report);
+}
+
+message RunRequest {}
+
+message Discrepancy {
+  string check = 1; // topups | payouts | fx | balances
+  string id = 2;    // payment/payout/quote/wallet id
+  int64 expected_cents = 3;
+  int64 actual_cents = 4;
+}
+
+message Report {
+  string ran_at = 1;
+  map<string, int64> checked = 2; // records compared per check
+  repeated Discrepancy discrepancies = 3;
+}

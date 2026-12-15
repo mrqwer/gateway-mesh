@@ -1,7 +1,7 @@
 # gateway-mesh
 
-A fintech-shaped microservices platform in Go: an API gateway in front of ten
-domain services (auth, user, wallet, billing, notification, analytics, risk, audit, payments, fx)
+A fintech-shaped microservices platform in Go: an API gateway in front of eleven
+domain services (auth, user, wallet, billing, notification, analytics, risk, audit, payments, fx, recon)
 plus a card-processor simulator,
 talking over gRPC, coordinated through Consul, decoupled through Kafka, with
 Postgres-per-service storage and a full observability stack.
@@ -60,6 +60,7 @@ Then read, in this order:
 | `audit` | Kafka consumer → append-only, hash-chained log of every event, with tamper verification | gRPC (admin) + Kafka | `audit_db` |
 | `payments` | Card top-ups and payouts via an external PSP: signed webhooks, sagas with compensation (failed payouts refunded), reconciliation | gRPC + HTTP webhook | `payments_db` |
 | `fx` | Currency conversion between a user's wallets: rates, quotes with TTL, single execution | gRPC | `fx_db` |
+| `recon` | Cross-service reconciliation: payments, payouts and fx vs the wallet ledger, balances vs ledger; alerting | gRPC (admin) | reads replicas |
 | `psp-sim` | Stand-in card processor: async outcomes, HMAC-signed, retried and duplicated webhooks | HTTP | memory |
 
 Infrastructure: Postgres (one instance, one database per service), Kafka
