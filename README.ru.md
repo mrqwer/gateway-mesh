@@ -107,8 +107,17 @@ rate limit), Prometheus + Grafana (метрики), Jaeger (трейсинг).
   лимитами ресурсов.
 
 См. `docs/ARCHITECTURE.md` §11 о том, что осознанно оставлено за рамками
-(пока нет mTLS/service mesh, transactional outbox, алертинга через
-Alertmanager) и почему — с указанным путём усложнения для каждого пункта.
+(пока нет mTLS/service mesh, алертинга через Alertmanager) и почему — с указанным путём усложнения для каждого пункта.
+
+## Highload и chaos-лаборатория
+
+```bash
+make docker-up-highload                     # N реплик каждого сервиса, LB, PgBouncer; per-IP лимит снят
+make load-test-highload TARGET_RPS=3000     # нагрузочный тест в open model (k6)
+make chaos                                  # убивает реплики / Kafka / Redis / Postgres под трафиком
+```
+
+Замеры, найденные узкие места и как они исправлены: `docs/OPERATIONS.md` §5a.
 
 ## Локальная разработка
 

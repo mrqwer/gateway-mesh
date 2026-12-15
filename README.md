@@ -98,8 +98,19 @@ limiting), Prometheus + Grafana (metrics), Jaeger (tracing).
   for a cluster with HPAs, PodDisruptionBudgets, and resource limits.
 
 See `docs/ARCHITECTURE.md` §11 for what's deliberately out of scope (no
-mTLS/service mesh yet, no transactional outbox, no Alertmanager paging) and
+mTLS/service mesh yet, no Alertmanager paging) and
 why, each with a named upgrade path.
+
+## Highload & chaos lab
+
+```bash
+make docker-up-highload                     # N replicas per service, LB, PgBouncer; per-IP limit lifted
+make load-test-highload TARGET_RPS=3000     # open-model capacity test (k6)
+make chaos                                  # kill replicas / Kafka / Redis / Postgres under traffic
+```
+
+Measured results, the bottlenecks each step uncovered and how they were
+fixed: `docs/OPERATIONS.md` §5a.
 
 ## Local development
 

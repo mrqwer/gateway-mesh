@@ -215,6 +215,68 @@ into the gateway running out of its own connection pool, which would turn into
 *every* route failing, not just the money-related ones. The k6 spike scenario
 exists specifically to observe this in practice rather than trust it in theory.
 
+## 5a. Measured: highload & chaos lab (2026-12)
+
+Everything below was measured on one 16-core / 15 GB laptop running the whole
+stack *and* the load generator. Absolute numbers are this machine's; the method
+and the order in which bottlenecks appeared are the transferable part.
+
+### How to run an experiment
+
+```bash
+make docker-up-highload                       # per-IP limit lifted: k6 sends from one IP
+make load-test-highload TARGET_RPS=3000 DURATION=2m USERS=1000
+WALLET_REPLICAS=6 make docker-up-highload     # change one variable, re-run, compare
+make chaos                                    # faults under live traffic + invariants
+```
+
+`loadtest/highload.js` is an **open model** (`ramping-arrival-rate`): k6 starts
+TARGET_RPS requests per second whether or not responses come back. A closed
+model ("N VUs in a loop", `gateway_load_test.js`) slows its own load down when
+the system slows, hiding saturation (coordinated omission). Read a run as:
+`http_req_failed` = correctness, p95/p99 = latency SLO, `dropped_iterations` > 0
+= the system (or the load generator) could not keep up with TARGET_RPS.
+Results land in `loadtest/results/` (git-ignored).
+
+While a run is going, the things worth watching: Grafana (`:3000`),
+`outbox_pending_events` in Prometheus, PgBouncer `SHOW POOLS`/`SHOW STATS`
+(`docker compose exec -e PGPASSWORD=password pgbouncer psql -h 127.0.0.1 -U postgres pgbouncer`)
+and Postgres wait events:
+`select wait_event_type, wait_event, count(*) from pg_stat_activity where state='active' group by 1,2;`
+
+### What each step found
+
+| Step | Run | Result | Bottleneck found → fix |
+|---|---|---|---|
+| 0 | baseline, 1 replica each, 20 VUs closed model | deposit p95 24 ms, 0 errors | spike phase 95% `429` from one IP: limiter, not capacity, was measured |
+| 1 | — (code review before scaling) | — | `DiscoverAndDial` resolved **one** Consul address at startup: replicas added zero capacity, a dead replica was never routed around; replicas shared one Consul ID, so one replica's shutdown deregistered all → Consul resolver + `round_robin`, per-replica IDs/IPs |
+| 2 | chaos, Kafka down | events lost, requests blocked on Kafka | dual write (commit, then publish) → **transactional outbox** (`pkg/outbox`) in wallet/user/billing |
+| 3 | chaos, Redis down | throughput fell from ~3k to 437 req/20 s, timeouts | "fail-open" limiter still waited go-redis's 5 s dial/3 retries per request → 50 ms budget + circuit breaker |
+| 4 | 1000 rps | **0 errors, p95 12 ms, p99 52 ms** | — |
+| 5 | 3000 rps | 4.6% errors | Postgres `too many clients` (13 replicas × pool 20 > 100), and nginx turned ~1.8k gateway 503s into ~13k errors on *every* route (`proxy_next_upstream http_503` counts toward `max_fails`, so both gateways were marked down) → **PgBouncer** (transaction mode), LB retries only on connection errors |
+| 6 | 3000 rps | 0 errors, p95 1.0 s | queueing on wallet_db: pool of 25 shared server connections; Postgres waits were `LWLock:WALWrite` / `IO:WALSync` |
+| 7 | 3000 rps + `commit_delay` | p50 deposit 16 → 200 ms | **hypothesis rejected**, reverted. `pg_test_fsync`: this disk does ~72 fdatasync/s (13.8 ms each) |
+| 8 | 3000 rps, `wal_sync_method=open_datasync` (202/s measured), pool 80 | **0 errors, p95 238 ms, p99 618 ms**; ~1.5% iterations dropped | remaining ceiling = fsync latency of a consumer disk + k6 sharing the CPU |
+
+Chaos (`make chaos`, final config): SIGKILL of a wallet or user replica, graceful
+stop of a gateway, Redis down, Kafka down 30 s — **100% of probe requests
+succeeded** in each; Postgres restart (single instance, no HA) ~99% with
+self-recovery. Invariants held every run: every wallet balance equals its ledger
+sum, and ledger rows written during the run == events processed by analytics
+(none lost through outbox → Kafka → consumer).
+
+### Where the next 10x comes from
+
+- **Disk**: commits are fsync-bound. Server NVMe with power-loss protection or a
+  cloud volume does fsync in 0.05–1 ms vs 14 ms here; that alone is the largest
+  single multiplier available. `synchronous_commit=off` would also be faster and
+  is deliberately **not** used: it can lose payments already confirmed to clients.
+- **Separate the load generator** from the system under test (k6 on another
+  host, or distributed k6) before reading any number above ~3k rps.
+- **Postgres HA + read replica**: balance reads (45% of the mix) share the write
+  pool today; routing them to a replica takes them off the fsync queue.
+- **Shard wallet_db** by wallet ID once one primary's WAL is the ceiling.
+
 ## 6. Scaling checklist (practical, not exhaustive)
 
 - [ ] Move Postgres/Kafka/Redis/Consul off single-instance docker-compose containers
@@ -228,5 +290,9 @@ exists specifically to observe this in practice rather than trust it in theory.
 - [ ] Move `RATE_LIMIT_RPS`/`RATE_LIMIT_BURST` from IP-keyed to user-keyed for
       authenticated routes if CGNAT/corporate-proxy false positives become a real
       problem (see §4 above).
+- [ ] Port the compose-only highload changes to `deploy/k8s`: a PgBouncer
+      Deployment (point `DATABASE_URL` at it, `MIGRATE_DATABASE_URL` at Postgres)
+      and `kubernetes_sd_configs` (with RBAC) in its Prometheus config - the
+      static `*-service:port` targets there scrape one random pod per Service.
 - [ ] Wire `deploy/observability/alert_rules.yml` into a real Alertmanager +
       on-call rotation before this is anyone's actual production system.
