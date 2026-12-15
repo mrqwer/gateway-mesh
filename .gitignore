@@ -4,3 +4,5 @@ note.txt
 bin/
 /tmp/
 *.log
+loadtest/results/
+*Zone.Identifier

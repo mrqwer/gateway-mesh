@@ -3,7 +3,7 @@ SERVICES := gateway auth user wallet billing notification analytics
 PROTO_SERVICES := auth user wallet billing notification analytics
 
 .PHONY: build $(addprefix run-,$(SERVICES)) proto test test-unit test-e2e lint \
-	docker-up docker-down docker-build docker-logs clean load-test tools
+	docker-up docker-up-highload docker-down docker-build docker-logs clean load-test load-test-highload chaos tools
 
 # ---- Build ----
 build:
@@ -44,9 +44,26 @@ test-e2e:
 	bash scripts/smoke_test.sh
 
 # ---- Load test (requires the compose stack running: make docker-up) ----
+K6 := docker run --rm --user $(shell id -u):$(shell id -g) --network gateway-mesh_default -i -v $(CURDIR)/loadtest:/scripts grafana/k6:0.49.0
+
 load-test:
-	docker run --rm --network gateway-mesh_default -i \
-		-v $(CURDIR)/loadtest:/scripts grafana/k6:0.49.0 run /scripts/gateway_load_test.js
+	$(K6) run /scripts/gateway_load_test.js
+
+# Capacity test (open model, see loadtest/highload.js). Start the stack with
+# `make docker-up-highload` first: k6 sends everything from one IP, so the
+# per-IP rate limiter would otherwise cap the whole run at RATE_LIMIT_RPS.
+TARGET_RPS ?= 500
+DURATION ?= 3m
+USERS ?= 500
+load-test-highload:
+	@mkdir -p loadtest/results
+	$(K6) run -e TARGET_RPS=$(TARGET_RPS) -e DURATION=$(DURATION) -e USERS=$(USERS) \
+		--summary-export /scripts/results/highload-$(TARGET_RPS)rps.json /scripts/highload.js
+
+# Kill replicas / dependencies while traffic is flowing and check the system
+# keeps serving (run alongside load-test-highload in another terminal).
+chaos:
+	bash scripts/chaos_test.sh
 
 # ---- Lint ----
 lint:
@@ -55,6 +72,11 @@ lint:
 # ---- Docker Compose ----
 docker-up:
 	docker compose up -d --build
+
+# Same stack with the per-IP limit lifted for single-source load generation.
+# Scale any tier the same way, e.g. `WALLET_REPLICAS=6 make docker-up-highload`.
+docker-up-highload:
+	RATE_LIMIT_RPS=1000000 RATE_LIMIT_BURST=1000000 docker compose up -d --build
 
 docker-down:
 	docker compose down -v
