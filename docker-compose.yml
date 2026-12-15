@@ -14,6 +14,7 @@ services:
   # ---------------- Control plane / data plane infra ----------------
 
   consul:
+    restart: unless-stopped
     image: consul:1.15
     container_name: gateway-mesh-consul
     ports:
@@ -24,8 +25,28 @@ services:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8500/v1/status/leader"]
 
   postgres:
+    restart: unless-stopped
     image: postgres:15
     container_name: gateway-mesh-postgres
+    # Tuned from measurements, not folklore (see docs/OPERATIONS.md):
+    # - wal_sync_method: pg_test_fsync on this volume gave fdatasync 72/s
+    #   vs open_datasync 202/s. Commits are fsync-bound, so this alone moves
+    #   the write ceiling ~2.8x, with the same durability guarantee.
+    # - synchronous_commit stays ON: off is faster still but can lose
+    #   payments already confirmed to the client if the server crashes.
+    # - commit_delay was tried and made p50 deposit latency 12x worse.
+    # - max_connections: only PgBouncer pools (DEFAULT_POOL_SIZE per DB) and
+    #   short-lived migration connections ever connect here.
+    command:
+      - postgres
+      - -c
+      - max_connections=450
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - wal_sync_method=open_datasync
+      - -c
+      - max_wal_size=2GB
     env_file: .env
     ports:
       - "15432:5432"
@@ -36,7 +57,37 @@ services:
       <<: *healthcheck-defaults
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
 
+  # Connection pooler. Without it every app replica holds its own pool of
+  # real Postgres connections, so scaling the app tier out exhausts
+  # max_connections ("sorry, too many clients already") - which is exactly
+  # how the 3000 rps load test failed before this existed. In transaction
+  # mode thousands of client connections share a few dozen server ones.
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.24.1-p1
+    container_name: gateway-mesh-pgbouncer
+    restart: unless-stopped
+    environment:
+      DB_HOST: postgres
+      DB_USER: ${POSTGRES_USER:-postgres}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: "5000"
+      # Commit latency is bounded by fsync, so write throughput scales with
+      # how many transactions can wait on the same WAL flush - i.e. with
+      # pool size. 25 capped wallet_db at ~1.5k rps with seconds of queueing.
+      DEFAULT_POOL_SIZE: "80"
+      # pgx caches prepared statements per connection; PgBouncer >= 1.21
+      # tracks them across transaction-pooled server connections.
+      MAX_PREPARED_STATEMENTS: "500"
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "5432"]
+
   redis:
+    restart: unless-stopped
     image: redis:7-alpine
     container_name: gateway-mesh-redis
     ports:
@@ -46,6 +97,7 @@ services:
       test: ["CMD", "redis-cli", "ping"]
 
   kafka:
+    restart: unless-stopped
     image: apache/kafka:3.9.0
     container_name: gateway-mesh-kafka
     ports:
@@ -86,6 +138,7 @@ services:
   # ---------------- Observability ----------------
 
   jaeger:
+    restart: unless-stopped
     image: jaegertracing/all-in-one:1.60
     container_name: gateway-mesh-jaeger
     ports:
@@ -95,6 +148,7 @@ services:
       - COLLECTOR_OTLP_ENABLED=true
 
   prometheus:
+    restart: unless-stopped
     image: prom/prometheus:v2.55.1
     container_name: gateway-mesh-prometheus
     ports:
@@ -104,6 +158,7 @@ services:
       - ./deploy/observability/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
 
   grafana:
+    restart: unless-stopped
     image: grafana/grafana:11.3.0
     container_name: gateway-mesh-grafana
     ports:
@@ -119,13 +174,37 @@ services:
       - prometheus
 
   # ---------------- Application services ----------------
+  #
+  # No container_name / host ports on app services: that is what lets each
+  # one run as N replicas. Replicas self-register in Consul under their own
+  # IP, and every gRPC client round-robins across all healthy ones
+  # (pkg/resilience.DiscoverAndDial). Scale with the *_REPLICAS variables,
+  # e.g. `WALLET_REPLICAS=5 docker compose up -d`.
+
+  lb:
+    image: nginx:1.27.5-alpine
+    container_name: gateway-mesh-lb
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./deploy/lb/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      gateway-service: {condition: service_started}
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
 
   gateway-service:
     <<: *service-env
     build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: gateway}}
-    container_name: gateway-mesh-gateway
-    ports:
-      - "8080:8080"
+    environment:
+      # Only the LB (on the private compose network) may set X-Forwarded-For.
+      - TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      - GIN_MODE=release
+      - RATE_LIMIT_RPS=${RATE_LIMIT_RPS:-100}
+      - RATE_LIMIT_BURST=${RATE_LIMIT_BURST:-50}
+    deploy: {replicas: "${GATEWAY_REPLICAS:-2}"}
     depends_on:
       consul: {condition: service_healthy}
       auth-service: {condition: service_started}
@@ -141,7 +220,7 @@ services:
   auth-service:
     <<: *service-env
     build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: auth}}
-    container_name: gateway-mesh-auth
+    deploy: {replicas: "${AUTH_REPLICAS:-2}"}
     depends_on:
       consul: {condition: service_healthy}
       user-service: {condition: service_started}
@@ -149,63 +228,57 @@ services:
   user-service:
     <<: *service-env
     build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: user}}
-    container_name: gateway-mesh-user
+    deploy: {replicas: "${USER_REPLICAS:-2}"}
     environment:
-      - DATABASE_URL=postgres://postgres:password@postgres:5432/user_db?sslmode=disable
-    depends_on:
+      - DATABASE_URL=postgres://postgres:password@pgbouncer:5432/user_db?sslmode=disable
+      - MIGRATE_DATABASE_URL=postgres://postgres:password@postgres:5432/user_db?sslmode=disable
+    depends_on: &db-kafka-deps
       consul: {condition: service_healthy}
       postgres: {condition: service_healthy}
+      pgbouncer: {condition: service_healthy}
       kafka: {condition: service_healthy}
       kafka-init: {condition: service_completed_successfully}
 
   wallet-service:
     <<: *service-env
     build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: wallet}}
-    container_name: gateway-mesh-wallet
+    deploy: {replicas: "${WALLET_REPLICAS:-3}"}
     environment:
-      - DATABASE_URL=postgres://postgres:password@postgres:5432/wallet_db?sslmode=disable
-    depends_on:
-      consul: {condition: service_healthy}
-      postgres: {condition: service_healthy}
-      kafka: {condition: service_healthy}
-      kafka-init: {condition: service_completed_successfully}
+      - DATABASE_URL=postgres://postgres:password@pgbouncer:5432/wallet_db?sslmode=disable
+      - DB_MAX_CONNS=50 # client side of PgBouncer: cheap, so size for peak concurrency
+      - MIGRATE_DATABASE_URL=postgres://postgres:password@postgres:5432/wallet_db?sslmode=disable
+    depends_on: *db-kafka-deps
 
   billing-service:
     <<: *service-env
     build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: billing}}
-    container_name: gateway-mesh-billing
+    deploy: {replicas: "${BILLING_REPLICAS:-2}"}
     environment:
-      - DATABASE_URL=postgres://postgres:password@postgres:5432/billing_db?sslmode=disable
+      - DATABASE_URL=postgres://postgres:password@pgbouncer:5432/billing_db?sslmode=disable
+      - MIGRATE_DATABASE_URL=postgres://postgres:password@postgres:5432/billing_db?sslmode=disable
     depends_on:
-      consul: {condition: service_healthy}
-      postgres: {condition: service_healthy}
-      kafka: {condition: service_healthy}
-      kafka-init: {condition: service_completed_successfully}
+      <<: *db-kafka-deps
       wallet-service: {condition: service_started}
 
+  # Kafka consumers: replicas in one consumer group split the topic's
+  # partitions (3, see kafka-init), so more than 3 replicas would sit idle.
   notification-service:
     <<: *service-env
     build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: notification}}
-    container_name: gateway-mesh-notification
+    deploy: {replicas: "${NOTIFICATION_REPLICAS:-2}"}
     environment:
-      - DATABASE_URL=postgres://postgres:password@postgres:5432/notification_db?sslmode=disable
-    depends_on:
-      consul: {condition: service_healthy}
-      postgres: {condition: service_healthy}
-      kafka: {condition: service_healthy}
-      kafka-init: {condition: service_completed_successfully}
+      - DATABASE_URL=postgres://postgres:password@pgbouncer:5432/notification_db?sslmode=disable
+      - MIGRATE_DATABASE_URL=postgres://postgres:password@postgres:5432/notification_db?sslmode=disable
+    depends_on: *db-kafka-deps
 
   analytics-service:
     <<: *service-env
     build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: analytics}}
-    container_name: gateway-mesh-analytics
+    deploy: {replicas: "${ANALYTICS_REPLICAS:-2}"}
     environment:
-      - DATABASE_URL=postgres://postgres:password@postgres:5432/analytics_db?sslmode=disable
-    depends_on:
-      consul: {condition: service_healthy}
-      postgres: {condition: service_healthy}
-      kafka: {condition: service_healthy}
-      kafka-init: {condition: service_completed_successfully}
+      - DATABASE_URL=postgres://postgres:password@pgbouncer:5432/analytics_db?sslmode=disable
+      - MIGRATE_DATABASE_URL=postgres://postgres:password@postgres:5432/analytics_db?sslmode=disable
+    depends_on: *db-kafka-deps
 
 volumes:
   postgres_data:
