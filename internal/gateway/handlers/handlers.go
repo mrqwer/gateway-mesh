@@ -22,9 +22,14 @@ func withTimeout(c *gin.Context) (context.Context, context.CancelFunc) {
 
 // idempotencyKey reads the client-supplied Idempotency-Key header (Stripe
 // convention). Empty means "no dedup" - the mutation still succeeds, it
-// just isn't safe to blindly retry.
+// just isn't safe to blindly retry. Client keys are namespaced so they can
+// never collide with keys services derive for themselves ("payment:<id>",
+// "payout:<id>", "fx:<id>", ...).
 func idempotencyKey(c *gin.Context) string {
-	return c.GetHeader("Idempotency-Key")
+	if k := c.GetHeader("Idempotency-Key"); k != "" {
+		return "client:" + k
+	}
+	return ""
 }
 
 // requireOwner aborts the request with 403 unless resourceUserID matches

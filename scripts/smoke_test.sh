@@ -190,6 +190,15 @@ assert_eq "executing a quote again is idempotent" "$TX1" "$(exec_quote "$WALLET_
 assert_eq "quote cannot be reused for other wallets" "409" "$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE_URL/api/v1/fx/quotes/$QUOTE_ID/execute" \
   -H "$AUTH" -H 'Content-Type: application/json' -d "{\"from_wallet_id\":\"$KZT_WALLET\",\"to_wallet_id\":\"$WALLET_ID\"}")"
 assert_eq "balance unchanged by the refused reuse" "$((B0 - 1000))" "$(balance)"
+# A client key equal to a service-derived key must not hijack the quote.
+Q2=$(curl -s -X POST "$BASE_URL/api/v1/fx/quotes" -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"from_currency":"USD","to_currency":"KZT","amount_cents":100}' | jget "['id']")
+curl -s -o /dev/null -X POST "$BASE_URL/api/v1/wallets/$WALLET_ID/withdraw" -H "$AUTH" -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: fx:$Q2" -d '{"amount_cents":1}'
+curl -s -o /dev/null -X POST "$BASE_URL/api/v1/fx/quotes/$Q2/execute" -H "$AUTH" -H 'Content-Type: application/json' \
+  -d "{\"from_wallet_id\":\"$WALLET_ID\",\"to_wallet_id\":\"$KZT_WALLET\"}"
+assert_eq "client key 'fx:<quote>' cannot fake an executed conversion" "$((467650 + 46765))" \
+  "$(curl -s "$BASE_URL/api/v1/wallets/$KZT_WALLET" -H "$AUTH" | jget "['balance_cents']")"
 
 echo "--- audit: hash-chained event log ---"
 for _ in $(seq 1 20); do

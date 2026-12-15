@@ -133,6 +133,8 @@ func (h *WalletHandler) mapError(err error) error {
 		return status.Error(codes.AlreadyExists, err.Error())
 	case errors.Is(err, repository.ErrInsufficientFunds):
 		return status.Error(codes.FailedPrecondition, "insufficient funds")
+	case errors.Is(err, repository.ErrIdempotencyReuse):
+		return status.Error(codes.AlreadyExists, err.Error())
 	case errors.Is(err, repository.ErrCurrencyMismatch), errors.Is(err, repository.ErrNotSameOwner):
 		return status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, service.ErrInvalidAmount):
