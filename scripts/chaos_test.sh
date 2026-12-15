@@ -92,6 +92,15 @@ fault "SIGKILL one user replica"           99   20 'docker kill "$(first user-se
 fault "graceful stop of one gateway"       99   20 'docker stop -t 30 "$(first gateway-service)"'
 fault "Redis down (limiter fails open)"    99   20 'docker compose stop redis'
 fault "Kafka down (outbox buffers events)" 99   30 'docker compose stop kafka'
+# A consumer's own database down for 12s while traffic keeps flowing: the
+# consumer must retry in place, not skip and later commit past the failed
+# events (which loses them - see pkg/eventbus). Checked by the events invariant.
+analytics_db_outage() {
+  psql_q postgres "ALTER DATABASE analytics_db ALLOW_CONNECTIONS false"
+  psql_q postgres "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'analytics_db'"
+  (sleep 12; psql_q postgres "ALTER DATABASE analytics_db ALLOW_CONNECTIONS true") &
+}
+fault "analytics DB down (consumer retries)" 99 25 'analytics_db_outage'
 # Single Postgres, no replica: an outage of the source of truth is expected
 # to fail writes. What's judged is that nothing is corrupted and the system
 # recovers by itself once it is back.

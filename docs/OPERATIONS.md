@@ -104,6 +104,17 @@ paging destination in a demo) — see `docs/ARCHITECTURE.md` §11 for the wiring
    stuck consumer instead shows as elevated *end-to-end* latency for that async
    effect while the gRPC path itself stays fast).
 
+**Symptom: events in `domain-events.dlq`**
+A consumer met an event it can never process (malformed envelope or payload)
+and parked it there instead of blocking its partition. Each message carries
+`dlq-error`, `dlq-consumer-group` and `dlq-source` (topic/partition/offset)
+headers:
+`kafka-console-consumer.sh --bootstrap-server kafka:9092 --topic domain-events.dlq --from-beginning --property print.headers=true`.
+Fix the producer or the consumer, then re-publish the payload to
+`domain-events`; consumers dedupe by event ID, so a replay is safe. Transient
+failures (database down) never go to the DLQ: the consumer retries in place
+and the incident shows as consumer lag.
+
 **Symptom: 429 rate-limited responses under normal-looking traffic**
 1. `pkg/ratelimit` is per-client-IP. If many real users share one IP (corporate
    NAT, a mobile carrier's CGNAT), they share one bucket — this is the classic
@@ -257,6 +268,7 @@ and Postgres wait events:
 | 6 | 3000 rps | 0 errors, p95 1.0 s | queueing on wallet_db: pool of 25 shared server connections; Postgres waits were `LWLock:WALWrite` / `IO:WALSync` |
 | 7 | 3000 rps + `commit_delay` | p50 deposit 16 → 200 ms | **hypothesis rejected**, reverted. `pg_test_fsync`: this disk does ~72 fdatasync/s (13.8 ms each) |
 | 8 | 3000 rps, `wal_sync_method=open_datasync` (202/s measured), pool 80 | **0 errors, p95 238 ms, p99 618 ms**; ~1.5% iterations dropped | remaining ceiling = fsync latency of a consumer disk + k6 sharing the CPU |
+| 9 | analytics_db refused connections for 15 s while deposits kept flowing | **150 of 150 events lost** to analytics | the consumer "skipped without committing" failed events, but kafka-go's reader had already moved past them, so the next successful commit skipped them for good → retry in place with backoff, `Permanent` errors to `domain-events.dlq`; re-run: 0 lost, now a chaos fault |
 
 Chaos (`make chaos`, final config): SIGKILL of a wallet or user replica, graceful
 stop of a gateway, Redis down, Kafka down 30 s — **100% of probe requests
