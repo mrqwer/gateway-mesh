@@ -57,3 +57,10 @@ scrape_configs:
         type: A
         port: 8006
         refresh_interval: 5s
+
+  - job_name: risk-service
+    dns_sd_configs:
+      - names: ["risk-service"]
+        type: A
+        port: 8007
+        refresh_interval: 5s

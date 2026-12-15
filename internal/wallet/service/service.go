@@ -3,21 +3,41 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 
 	"go.uber.org/zap"
 
 	"github.com/mrqwer/gateway-mesh/internal/wallet/repository"
+	riskpb "github.com/mrqwer/gateway-mesh/proto/risk"
 )
 
-var ErrInvalidAmount = errors.New("amount must be positive")
+var (
+	ErrInvalidAmount   = errors.New("amount must be positive")
+	ErrRiskDenied      = errors.New("transaction declined by risk checks")
+	ErrRiskUnavailable = errors.New("risk check unavailable")
+)
+
+// riskBudget bounds what the fraud check may add to a money movement.
+const riskBudget = 300 * time.Millisecond
+
+// RiskPolicy configures the synchronous fraud check on outgoing money.
+type RiskPolicy struct {
+	Client riskpb.RiskServiceClient // nil disables the check
+	// FailOpenMaxCents: when risk-service is down or too slow, movements up
+	// to this amount proceed (keeps small everyday payments working through
+	// an outage), larger ones are refused (fail closed). 0 = always closed.
+	FailOpenMaxCents int64
+}
 
 type WalletService struct {
 	repo   *repository.WalletRepository
+	risk   RiskPolicy
 	logger *zap.Logger
 }
 
-func NewWalletService(repo *repository.WalletRepository, logger *zap.Logger) *WalletService {
-	return &WalletService{repo: repo, logger: logger}
+func NewWalletService(repo *repository.WalletRepository, risk RiskPolicy, logger *zap.Logger) *WalletService {
+	return &WalletService{repo: repo, risk: risk, logger: logger}
 }
 
 func (s *WalletService) CreateWallet(ctx context.Context, userID, currency string) (repository.Wallet, error) {
@@ -54,6 +74,9 @@ func (s *WalletService) Withdraw(ctx context.Context, walletID string, amountCen
 	if amountCents <= 0 {
 		return repository.Transaction{}, ErrInvalidAmount
 	}
+	if err := s.assessOutgoing(ctx, walletID, "withdraw", amountCents, idemKey); err != nil {
+		return repository.Transaction{}, err
+	}
 	tx, err := s.repo.Withdraw(ctx, walletID, amountCents, idemKey)
 	if err != nil {
 		return repository.Transaction{}, err
@@ -65,6 +88,9 @@ func (s *WalletService) Transfer(ctx context.Context, fromWalletID, toWalletID s
 	if amountCents <= 0 {
 		return repository.Transaction{}, ErrInvalidAmount
 	}
+	if err := s.assessOutgoing(ctx, fromWalletID, "transfer", amountCents, idemKey); err != nil {
+		return repository.Transaction{}, err
+	}
 	tx, err := s.repo.Transfer(ctx, fromWalletID, toWalletID, amountCents, idemKey)
 	if err != nil {
 		return repository.Transaction{}, err
@@ -74,4 +100,40 @@ func (s *WalletService) Transfer(ctx context.Context, fromWalletID, toWalletID s
 
 func (s *WalletService) ListTransactions(ctx context.Context, walletID string) ([]repository.Transaction, error) {
 	return s.repo.ListTransactions(ctx, walletID)
+}
+
+// assessOutgoing runs the fraud check for money leaving walletID. Every
+// outgoing path goes through Withdraw or Transfer, so billing's invoice
+// payments are covered too.
+func (s *WalletService) assessOutgoing(ctx context.Context, walletID, op string, amountCents int64, idemKey string) error {
+	if s.risk.Client == nil {
+		return nil
+	}
+	w, err := s.repo.GetByID(ctx, walletID)
+	if err != nil {
+		return err
+	}
+	return s.checkRisk(ctx, w.UserID, walletID, op, amountCents, idemKey)
+}
+
+func (s *WalletService) checkRisk(ctx context.Context, userID, walletID, op string, amountCents int64, idemKey string) error {
+	callCtx, cancel := context.WithTimeout(ctx, riskBudget)
+	defer cancel()
+	resp, err := s.risk.Client.Assess(callCtx, &riskpb.AssessRequest{
+		UserId: userID, WalletId: walletID, Operation: op, AmountCents: amountCents, IdempotencyKey: idemKey,
+	})
+	if err != nil {
+		if amountCents <= s.risk.FailOpenMaxCents {
+			s.logger.Warn("risk check failed, failing open for small amount",
+				zap.String("wallet_id", walletID), zap.Int64("amount_cents", amountCents), zap.Error(err))
+			return nil
+		}
+		s.logger.Warn("risk check failed, failing closed",
+			zap.String("wallet_id", walletID), zap.Int64("amount_cents", amountCents), zap.Error(err))
+		return fmt.Errorf("%w: %v", ErrRiskUnavailable, err)
+	}
+	if !resp.GetAllowed() {
+		return fmt.Errorf("%w: %s", ErrRiskDenied, resp.GetReason())
+	}
+	return nil
 }

@@ -37,6 +37,8 @@ spec:
           env:
             - name: JWT_SECRET
               valueFrom: {secretKeyRef: {name: app-secrets, key: JWT_SECRET}}
+            - name: ADMIN_API_TOKEN
+              valueFrom: {secretKeyRef: {name: app-secrets, key: ADMIN_API_TOKEN}}
           readinessProbe:
             httpGet: {path: /health, port: 8080}
             initialDelaySeconds: 5

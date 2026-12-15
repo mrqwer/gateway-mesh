@@ -97,6 +97,23 @@ fault "Kafka down (outbox buffers events)" 99   30 'docker compose stop kafka'
 # recovers by itself once it is back.
 fault "Postgres restart (no HA - recovery)" 50  30 'docker compose restart postgres'
 
+echo "--- risk-service outage: fail open for small payments, closed for large ---"
+withdraw_code() { # KEY AMOUNT
+  curl -s -o /dev/null -m 10 -w '%{http_code}' -X POST "$BASE_URL/api/v1/wallets/$WALLET_ID/withdraw" -H "$AUTH" \
+    -H 'Content-Type: application/json' -H "Idempotency-Key: chaos-$RUN-$1" -d "{\"amount_cents\":$2}"
+}
+curl -s -o /dev/null -X POST "$BASE_URL/api/v1/wallets/$WALLET_ID/deposit" -H "$AUTH" -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: chaos-$RUN-fund" -d '{"amount_cents":100000}'
+docker compose stop risk-service >/dev/null 2>&1
+sleep 8 # Consul marks the instances critical; wallet's resolver drops them
+code=$(withdraw_code risk-down-small 500)
+[ "$code" = "200" ] && pass "risk down: \$5 withdraw fails open (200)" || fail "risk down: \$5 withdraw got $code, want 200"
+code=$(withdraw_code risk-down-large 50000)
+[ "$code" = "503" ] && pass "risk down: \$500 withdraw fails closed (503)" || fail "risk down: \$500 withdraw got $code, want 503"
+wait_healthy
+code=$(withdraw_code risk-back 50000)
+[ "$code" = "200" ] && pass "risk back: \$500 withdraw allowed again" || fail "risk back: \$500 withdraw got $code, want 200"
+
 echo "--- invariants ---"
 MISMATCH=$(psql_q wallet_db "
   SELECT count(*) FROM wallets w

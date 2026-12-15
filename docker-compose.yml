@@ -202,6 +202,8 @@ services:
       # Only the LB (on the private compose network) may set X-Forwarded-For.
       - TRUSTED_PROXIES=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
       - GIN_MODE=release
+      # dev-only default; /api/v1/admin is disabled when this is empty
+      - ADMIN_API_TOKEN=${ADMIN_API_TOKEN:-dev-admin-token}
       - RATE_LIMIT_RPS=${RATE_LIMIT_RPS:-100}
       - RATE_LIMIT_BURST=${RATE_LIMIT_BURST:-50}
     deploy: {replicas: "${GATEWAY_REPLICAS:-2}"}
@@ -213,6 +215,7 @@ services:
       billing-service: {condition: service_started}
       notification-service: {condition: service_started}
       analytics-service: {condition: service_started}
+      risk-service: {condition: service_started}
     healthcheck:
       <<: *healthcheck-defaults
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
@@ -247,7 +250,9 @@ services:
       - DATABASE_URL=postgres://postgres:password@pgbouncer:5432/wallet_db?sslmode=disable
       - DB_MAX_CONNS=50 # client side of PgBouncer: cheap, so size for peak concurrency
       - MIGRATE_DATABASE_URL=postgres://postgres:password@postgres:5432/wallet_db?sslmode=disable
-    depends_on: *db-kafka-deps
+    depends_on:
+      <<: *db-kafka-deps
+      risk-service: {condition: service_started}
 
   billing-service:
     <<: *service-env
@@ -279,6 +284,22 @@ services:
       - DATABASE_URL=postgres://postgres:password@pgbouncer:5432/analytics_db?sslmode=disable
       - MIGRATE_DATABASE_URL=postgres://postgres:password@postgres:5432/analytics_db?sslmode=disable
     depends_on: *db-kafka-deps
+
+  # Fraud/limits check on the money path (wallet calls it before every
+  # withdraw/transfer). Counters in Redis, blocklist + denials in risk_db.
+  risk-service:
+    <<: *service-env
+    build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: risk}}
+    deploy: {replicas: "${RISK_REPLICAS:-2}"}
+    environment:
+      - DATABASE_URL=postgres://postgres:password@pgbouncer:5432/risk_db?sslmode=disable
+      - MIGRATE_DATABASE_URL=postgres://postgres:password@postgres:5432/risk_db?sslmode=disable
+      - RISK_MAX_SINGLE_CENTS=${RISK_MAX_SINGLE_CENTS:-1000000}
+      - RISK_MAX_OPS_PER_MINUTE=${RISK_MAX_OPS_PER_MINUTE:-30}
+      - RISK_MAX_DAILY_CENTS=${RISK_MAX_DAILY_CENTS:-5000000}
+    depends_on:
+      <<: *db-kafka-deps
+      redis: {condition: service_healthy}
 
 volumes:
   postgres_data:

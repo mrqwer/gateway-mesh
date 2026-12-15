@@ -11,6 +11,9 @@ import (
 	"github.com/mrqwer/gateway-mesh/pkg/bootstrap"
 	"github.com/mrqwer/gateway-mesh/pkg/eventbus"
 	"github.com/mrqwer/gateway-mesh/pkg/outbox"
+	"github.com/mrqwer/gateway-mesh/pkg/resilience"
+	"github.com/mrqwer/gateway-mesh/pkg/svcconfig"
+	riskpb "github.com/mrqwer/gateway-mesh/proto/risk"
 	walletpb "github.com/mrqwer/gateway-mesh/proto/wallet"
 )
 
@@ -26,7 +29,17 @@ func main() {
 	defer func() { _ = publisher.Close() }()
 
 	repo := repository.NewWalletRepository(svc.DB)
-	walletSvc := service.NewWalletService(repo, svc.Logger)
+	riskConn, err := resilience.DiscoverAndDial(ctx, svc.Registry, svcconfig.ConsulServiceName("risk"), svc.Logger)
+	if err != nil {
+		log.Fatalf("connect to risk-service: %v", err)
+	}
+	defer func() { _ = riskConn.Close() }()
+	riskPolicy := service.RiskPolicy{
+		Client:           riskpb.NewRiskServiceClient(riskConn),
+		FailOpenMaxCents: int64(svc.Config.Int("RISK_FAIL_OPEN_MAX_CENTS", 10_000)),
+	}
+
+	walletSvc := service.NewWalletService(repo, riskPolicy, svc.Logger)
 	svc.RunInBackground(outbox.NewRelay(svc.DB, publisher, svc.Logger, svc.Metrics.Registerer()).Run)
 	h := handler.NewWalletHandler(walletSvc, svc.Logger)
 	walletpb.RegisterWalletServiceServer(svc.GRPCServer, h)

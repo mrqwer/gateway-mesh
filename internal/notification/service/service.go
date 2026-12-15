@@ -58,6 +58,15 @@ func (s *NotificationService) HandleEvent(ctx context.Context, env events.Envelo
 		return s.notify(ctx, p.UserID, "email",
 			fmt.Sprintf("We couldn't process a payment on invoice %s: %s", p.InvoiceID, p.Reason), env.ID)
 
+	case events.TypeRiskDenied:
+		var p events.RiskDeniedPayload
+		if err := json.Unmarshal(env.Data, &p); err != nil {
+			return fmt.Errorf("decode risk.transaction_denied payload: %w", err)
+		}
+		return s.notify(ctx, p.UserID, "email",
+			fmt.Sprintf("We declined a %s of %.2f for your security (%s). Contact support if this was you.",
+				p.Operation, float64(p.AmountCents)/100, riskReasonText(p.Reason)), env.ID)
+
 	default:
 		return nil // not interesting to this consumer
 	}
@@ -72,4 +81,19 @@ func (s *NotificationService) notify(ctx context.Context, userID, channel, messa
 		s.logger.Info("notification sent", zap.String("user_id", userID), zap.String("channel", channel))
 	}
 	return nil
+}
+
+func riskReasonText(reason string) string {
+	switch reason {
+	case "amount_limit":
+		return "amount above the single-payment limit"
+	case "velocity":
+		return "too many payments in a short time"
+	case "daily_limit":
+		return "daily spending limit reached"
+	case "blocked":
+		return "account under review"
+	default:
+		return reason
+	}
 }

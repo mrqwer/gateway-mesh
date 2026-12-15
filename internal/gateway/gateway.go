@@ -120,6 +120,15 @@ func setupRouter(clients *handlers.ServiceClients, logger *zap.Logger, metrics *
 			reports := protected.Group("/analytics/reports")
 			reports.GET("", handlers.ListReports(clients))
 			reports.GET("/:id", handlers.GetReport(clients))
+
+			protected.GET("/risk/decisions", handlers.ListMyRiskDecisions(clients))
+		}
+
+		admin := api.Group("/admin")
+		admin.Use(handlers.AdminToken(cfg.AdminToken))
+		{
+			admin.POST("/risk/blocks", handlers.BlockUser(clients))
+			admin.DELETE("/risk/blocks/:user_id", handlers.UnblockUser(clients))
 		}
 	}
 

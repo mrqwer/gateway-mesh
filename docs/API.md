@@ -203,6 +203,45 @@ payments) - expect a short delay after the triggering action.
 ] }
 ```
 
+## Risk (fraud checks)
+
+Every withdraw and transfer (including invoice payments, which withdraw from
+the wallet) is checked by risk-service before any money moves. Limits are
+per user across all their wallets; defaults (env on risk-service):
+`RISK_MAX_SINGLE_CENTS=1000000` ($10k per operation),
+`RISK_MAX_OPS_PER_MINUTE=30`, `RISK_MAX_DAILY_CENTS=5000000` ($50k/day).
+
+A declined movement returns `403 PERMISSION_DENIED` with the reason in the
+message, e.g. `transaction declined by risk checks: velocity`. Retrying with
+the same `Idempotency-Key` returns the same decision and does not consume
+quota again. If risk-service is unavailable, movements up to
+`RISK_FAIL_OPEN_MAX_CENTS` (wallet-service env, default $100) proceed and
+larger ones get `503 UPSTREAM_UNAVAILABLE`.
+
+### `GET /api/v1/risk/decisions?limit=50`
+Auth required. The caller's declined operations, newest first.
+```json
+{ "decisions": [
+  { "id": "...", "wallet_id": "...", "operation": "withdraw", "amount_cents": 1500000,
+    "reason": "amount_limit", "created_at": "2026-12-15T11:53:02Z" }
+] }
+```
+Reasons: `amount_limit`, `velocity`, `daily_limit`, `blocked`.
+
+## Admin
+
+Requires `X-Admin-Token: <ADMIN_API_TOKEN>` (gateway env / k8s secret). With
+no token configured the admin routes answer `403` to everyone.
+
+### `POST /api/v1/admin/risk/blocks`
+```json
+{ "user_id": "...", "reason": "chargeback fraud" }
+```
+Blocks every outgoing movement for the user (`reason: blocked`).
+
+### `DELETE /api/v1/admin/risk/blocks/{user_id}`
+Lifts the block.
+
 ## Analytics
 
 Read-only aggregate metrics, populated asynchronously the same way as
