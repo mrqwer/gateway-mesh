@@ -83,6 +83,15 @@ func (h *WalletHandler) Transfer(ctx context.Context, req *walletpb.TransferRequ
 	return toTransactionResponse(tx), nil
 }
 
+func (h *WalletHandler) Exchange(ctx context.Context, req *walletpb.ExchangeRequest) (*walletpb.TransactionResponse, error) {
+	tx, err := h.svc.Exchange(ctx, req.GetUserId(), req.GetFromWalletId(), req.GetToWalletId(), req.GetFromCurrency(),
+		req.GetToCurrency(), req.GetAmountOutCents(), req.GetAmountInCents(), req.GetIdempotencyKey())
+	if err != nil {
+		return nil, h.mapError(err)
+	}
+	return toTransactionResponse(tx), nil
+}
+
 func (h *WalletHandler) ListTransactions(ctx context.Context, req *walletpb.ListTransactionsRequest) (*walletpb.ListTransactionsResponse, error) {
 	txs, err := h.svc.ListTransactions(ctx, req.GetWalletId())
 	if err != nil {
@@ -124,6 +133,8 @@ func (h *WalletHandler) mapError(err error) error {
 		return status.Error(codes.AlreadyExists, err.Error())
 	case errors.Is(err, repository.ErrInsufficientFunds):
 		return status.Error(codes.FailedPrecondition, "insufficient funds")
+	case errors.Is(err, repository.ErrCurrencyMismatch), errors.Is(err, repository.ErrNotSameOwner):
+		return status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, service.ErrInvalidAmount):
 		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, service.ErrRiskDenied):
