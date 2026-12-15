@@ -8,6 +8,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/mrqwer/gateway-mesh/internal/analytics/repository"
+	"github.com/mrqwer/gateway-mesh/pkg/eventbus"
 	"github.com/mrqwer/gateway-mesh/pkg/events"
 )
 
@@ -38,14 +39,14 @@ func (s *AnalyticsService) HandleEvent(ctx context.Context, env events.Envelope)
 	case events.TypeInvoicePaid:
 		var p events.InvoicePaidPayload
 		if err := json.Unmarshal(env.Data, &p); err != nil {
-			return fmt.Errorf("decode billing.invoice_paid payload: %w", err)
+			return eventbus.Permanent(fmt.Errorf("decode billing.invoice_paid payload: %w", err))
 		}
 		return s.repo.RecordEvent(ctx, env.ID, env.Timestamp, "revenue_cents", p.AmountCents, 1)
 
 	case events.TypeWalletTxCompleted:
 		var p events.WalletTxCompletedPayload
 		if err := json.Unmarshal(env.Data, &p); err != nil {
-			return fmt.Errorf("decode wallet.transaction_completed payload: %w", err)
+			return eventbus.Permanent(fmt.Errorf("decode wallet.transaction_completed payload: %w", err))
 		}
 		return s.repo.RecordEvent(ctx, env.ID, env.Timestamp, "wallet_tx_"+p.Type, p.AmountCents, 1)
 

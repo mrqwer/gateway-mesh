@@ -8,6 +8,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/mrqwer/gateway-mesh/internal/notification/repository"
+	"github.com/mrqwer/gateway-mesh/pkg/eventbus"
 	"github.com/mrqwer/gateway-mesh/pkg/events"
 )
 
@@ -37,7 +38,7 @@ func (s *NotificationService) HandleEvent(ctx context.Context, env events.Envelo
 	case events.TypeUserRegistered:
 		var p events.UserRegisteredPayload
 		if err := json.Unmarshal(env.Data, &p); err != nil {
-			return fmt.Errorf("decode user.registered payload: %w", err)
+			return eventbus.Permanent(fmt.Errorf("decode user.registered payload: %w", err))
 		}
 		return s.notify(ctx, p.UserID, "email",
 			fmt.Sprintf("Welcome %s! Your account is ready.", p.Name), env.ID)
@@ -45,7 +46,7 @@ func (s *NotificationService) HandleEvent(ctx context.Context, env events.Envelo
 	case events.TypeInvoicePaid:
 		var p events.InvoicePaidPayload
 		if err := json.Unmarshal(env.Data, &p); err != nil {
-			return fmt.Errorf("decode billing.invoice_paid payload: %w", err)
+			return eventbus.Permanent(fmt.Errorf("decode billing.invoice_paid payload: %w", err))
 		}
 		return s.notify(ctx, p.UserID, "email",
 			fmt.Sprintf("Payment received: %.2f %s. Thank you!", float64(p.AmountCents)/100, p.Currency), env.ID)
@@ -53,7 +54,7 @@ func (s *NotificationService) HandleEvent(ctx context.Context, env events.Envelo
 	case events.TypeInvoicePaymentFailed:
 		var p events.InvoicePaymentFailedPayload
 		if err := json.Unmarshal(env.Data, &p); err != nil {
-			return fmt.Errorf("decode billing.invoice_payment_failed payload: %w", err)
+			return eventbus.Permanent(fmt.Errorf("decode billing.invoice_payment_failed payload: %w", err))
 		}
 		return s.notify(ctx, p.UserID, "email",
 			fmt.Sprintf("We couldn't process a payment on invoice %s: %s", p.InvoiceID, p.Reason), env.ID)
@@ -61,7 +62,7 @@ func (s *NotificationService) HandleEvent(ctx context.Context, env events.Envelo
 	case events.TypeRiskDenied:
 		var p events.RiskDeniedPayload
 		if err := json.Unmarshal(env.Data, &p); err != nil {
-			return fmt.Errorf("decode risk.transaction_denied payload: %w", err)
+			return eventbus.Permanent(fmt.Errorf("decode risk.transaction_denied payload: %w", err))
 		}
 		return s.notify(ctx, p.UserID, "email",
 			fmt.Sprintf("We declined a %s of %.2f for your security (%s). Contact support if this was you.",

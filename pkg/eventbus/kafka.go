@@ -10,6 +10,7 @@ package eventbus
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -86,19 +87,54 @@ func (p *Publisher) WriteMessages(ctx context.Context, msgs ...kafka.Message) er
 
 func (p *Publisher) Close() error { return p.writer.Close() }
 
-// Handler processes one event. Returning an error prevents the offset from
-// being committed, so a crashed/restarted consumer will redeliver the
-// message - at-least-once delivery. Handlers MUST be idempotent.
+// Handler processes one event. It MUST be idempotent: delivery is
+// at-least-once. Return Permanent(err) for an event that can never succeed
+// (undecodable payload, ...) and a plain error for anything that may
+// succeed on retry (database or network down).
 type Handler func(ctx context.Context, env events.Envelope) error
 
-type Consumer struct {
-	reader *kafka.Reader
-	logger *zap.Logger
+type permanentError struct{ err error }
+
+func (e permanentError) Error() string { return e.err.Error() }
+func (e permanentError) Unwrap() error { return e.err }
+
+// Permanent marks err as non-retryable: the event goes to the dead-letter
+// topic instead of being retried.
+func Permanent(err error) error { return permanentError{err} }
+
+// IsPermanent reports whether err was marked with Permanent.
+func IsPermanent(err error) bool {
+	var p permanentError
+	return errors.As(err, &p)
 }
 
+type reader interface {
+	FetchMessage(ctx context.Context) (kafka.Message, error)
+	CommitMessages(ctx context.Context, msgs ...kafka.Message) error
+	Close() error
+}
+
+type writer interface {
+	WriteMessages(ctx context.Context, msgs ...kafka.Message) error
+	Close() error
+}
+
+const maxRetryBackoff = 10 * time.Second
+
+type Consumer struct {
+	reader  reader
+	dlq     writer
+	group   string
+	logger  *zap.Logger
+	backoff func(attempt int) time.Duration
+}
+
+// NewConsumer reads topic as consumer group groupID. Undeliverable events
+// go to "<topic>.dlq" (provisioned by kafka-init next to the main topic).
 func NewConsumer(brokers []string, topic, groupID string, logger *zap.Logger) *Consumer {
 	return &Consumer{
 		logger: logger,
+		group:  groupID,
 		reader: kafka.NewReader(kafka.ReaderConfig{
 			Brokers:     brokers,
 			Topic:       topic,
@@ -107,11 +143,26 @@ func NewConsumer(brokers []string, topic, groupID string, logger *zap.Logger) *C
 			MaxBytes:    10e6,
 			StartOffset: kafka.FirstOffset,
 		}),
+		dlq: &kafka.Writer{
+			Addr:         kafka.TCP(brokers...),
+			Topic:        topic + ".dlq",
+			RequiredAcks: kafka.RequireAll,
+			BatchTimeout: 10 * time.Millisecond,
+		},
+		backoff: func(attempt int) time.Duration {
+			return min(time.Duration(1<<min(attempt, 10))*100*time.Millisecond, maxRetryBackoff)
+		},
 	}
 }
 
 // Run blocks, fetching and dispatching messages until ctx is cancelled.
-// Offsets are committed manually only after the handler succeeds.
+//
+// An offset is committed only once its message is done: handled, or safely
+// written to the dead-letter topic. kafka-go's reader advances past a
+// fetched message whether or not it is committed, so "skip and don't
+// commit" would silently drop it (the next commit moves past it) - the
+// failed message is therefore retried in place, which also preserves
+// per-key ordering. A long outage shows up as consumer lag, not data loss.
 func (c *Consumer) Run(ctx context.Context, handle Handler) error {
 	for {
 		msg, err := c.reader.FetchMessage(ctx)
@@ -123,23 +174,71 @@ func (c *Consumer) Run(ctx context.Context, handle Handler) error {
 			continue
 		}
 
-		env, err := unmarshalEnvelope(msg.Value)
-		if err != nil {
-			c.logger.Error("dropping malformed event (not retryable)", zap.Error(err))
-			_ = c.reader.CommitMessages(ctx, msg) // poison message: commit past it, don't block the partition
-			continue
+		c.process(ctx, msg, handle)
+		if ctx.Err() != nil {
+			return nil // not committed: redelivered after restart, handlers are idempotent
 		}
-
-		if err := handle(ctx, env); err != nil {
-			c.logger.Warn("event handler failed, will redeliver",
-				zap.String("event_type", env.Type), zap.String("event_id", env.ID), zap.Error(err))
-			continue // offset not committed -> redelivered on next fetch
-		}
-
 		if err := c.reader.CommitMessages(ctx, msg); err != nil {
 			c.logger.Error("commit failed", zap.Error(err))
 		}
 	}
 }
 
-func (c *Consumer) Close() error { return c.reader.Close() }
+// process returns once msg is handled or dead-lettered, or ctx is done.
+func (c *Consumer) process(ctx context.Context, msg kafka.Message, handle Handler) {
+	env, err := unmarshalEnvelope(msg.Value)
+	if err != nil {
+		c.deadLetter(ctx, msg, err)
+		return
+	}
+	for attempt := 1; ; attempt++ {
+		err := handle(ctx, env)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		if IsPermanent(err) {
+			c.deadLetter(ctx, msg, err)
+			return
+		}
+		delay := c.backoff(attempt)
+		c.logger.Warn("event handler failed, retrying",
+			zap.String("event_type", env.Type), zap.String("event_id", env.ID),
+			zap.Int("attempt", attempt), zap.Duration("retry_in", delay), zap.Error(err))
+		sleep(ctx, delay)
+	}
+}
+
+// deadLetter parks msg on the DLQ with the reason, retrying the write until
+// it succeeds: the offset must never move past a message that is in
+// neither place. Inspect/replay with kafka-console-consumer on <topic>.dlq.
+func (c *Consumer) deadLetter(ctx context.Context, msg kafka.Message, cause error) {
+	dead := kafka.Message{
+		Key:   msg.Key,
+		Value: msg.Value,
+		Headers: append(msg.Headers,
+			kafka.Header{Key: "dlq-error", Value: []byte(cause.Error())},
+			kafka.Header{Key: "dlq-consumer-group", Value: []byte(c.group)},
+			kafka.Header{Key: "dlq-source", Value: []byte(fmt.Sprintf("%s/%d/%d", msg.Topic, msg.Partition, msg.Offset))},
+		),
+	}
+	for attempt := 1; ctx.Err() == nil; attempt++ {
+		err := c.dlq.WriteMessages(ctx, dead)
+		if err == nil {
+			c.logger.Error("event dead-lettered", zap.String("source", string(dead.Headers[len(dead.Headers)-1].Value)), zap.Error(cause))
+			return
+		}
+		c.logger.Error("dead-letter write failed, retrying", zap.Error(err))
+		sleep(ctx, c.backoff(attempt))
+	}
+}
+
+func (c *Consumer) Close() error {
+	return errors.Join(c.reader.Close(), c.dlq.Close())
+}
+
+func sleep(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
