@@ -39,6 +39,10 @@ type Config struct {
 	ConsulAddress string
 
 	DatabaseURL string
+	// MigrateDatabaseURL bypasses PgBouncer: golang-migrate holds a
+	// session-level advisory lock, which transaction pooling cannot keep.
+	MigrateDatabaseURL string
+	DBMaxConns         int32
 
 	KafkaBrokers     []string
 	KafkaEventsTopic string
@@ -80,6 +84,7 @@ func Load(serviceName string) *Config {
 		// config; docker-compose sets DATABASE_URL explicitly per service
 		// for clarity anyway.
 		DatabaseURL: getString("DATABASE_URL", defaultDatabaseURL(serviceName)),
+		DBMaxConns:  int32(getInt("DB_MAX_CONNS", 20)),
 
 		KafkaBrokers:     splitCSV(getString("KAFKA_BROKERS", "localhost:9092")),
 		KafkaEventsTopic: getString("KAFKA_EVENTS_TOPIC", "domain-events"),
@@ -97,6 +102,7 @@ func Load(serviceName string) *Config {
 		OTLPEndpoint: getString("OTEL_EXPORTER_OTLP_ENDPOINT", "localhost:4317"),
 	}
 
+	cfg.MigrateDatabaseURL = getString("MIGRATE_DATABASE_URL", cfg.DatabaseURL)
 	return cfg
 }
 
