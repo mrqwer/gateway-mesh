@@ -142,6 +142,7 @@ func setupRouter(clients *handlers.ServiceClients, logger *zap.Logger, metrics *
 			admin.DELETE("/risk/blocks/:user_id", handlers.UnblockUser(clients))
 			admin.GET("/audit/verify", handlers.VerifyAudit(clients))
 			admin.GET("/audit/events", handlers.ListAuditEvents(clients))
+			admin.GET("/recon", handlers.RunRecon(clients))
 		}
 	}
 

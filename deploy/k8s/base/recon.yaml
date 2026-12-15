@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: recon-service
+  namespace: gateway-mesh
+  labels:
+    app.kubernetes.io/name: recon-service
+    app.kubernetes.io/part-of: gateway-mesh
+spec:
+  replicas: 1 # a periodic batch check; a second replica only duplicates work
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: recon-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: recon-service
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8011"
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001}
+      containers:
+        - name: recon-service
+          image: gateway-mesh-recon-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {containerPort: 50061, name: grpc}
+            - {containerPort: 8011, name: http}
+          envFrom:
+            - configMapRef: {name: app-config}
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: app-secrets, key: POSTGRES_PASSWORD}}
+            # Read-only reporting path: point these at read replicas in prod.
+            - name: WALLET_DATABASE_URL
+              value: "postgres://postgres:$(POSTGRES_PASSWORD)@pgbouncer:5432/wallet_db?sslmode=disable"
+            - name: PAYMENTS_DATABASE_URL
+              value: "postgres://postgres:$(POSTGRES_PASSWORD)@pgbouncer:5432/payments_db?sslmode=disable"
+            - name: FX_DATABASE_URL
+              value: "postgres://postgres:$(POSTGRES_PASSWORD)@pgbouncer:5432/fx_db?sslmode=disable"
+          readinessProbe:
+            httpGet: {path: /health, port: 8011}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: 8011}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 96Mi}
+            limits: {cpu: 500m, memory: 192Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: recon-service
+  namespace: gateway-mesh
+spec:
+  selector:
+    app.kubernetes.io/name: recon-service
+  ports:
+    - {name: grpc, port: 50061, targetPort: 50061}
+    - {name: http, port: 8011, targetPort: 8011}

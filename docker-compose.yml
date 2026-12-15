@@ -222,6 +222,7 @@ services:
       audit-service: {condition: service_started}
       payments-service: {condition: service_started}
       fx-service: {condition: service_started}
+      recon-service: {condition: service_started}
     healthcheck:
       <<: *healthcheck-defaults
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
@@ -361,6 +362,19 @@ services:
     depends_on:
       <<: *db-kafka-deps
       wallet-service: {condition: service_started}
+
+  # Cross-service money reconciliation; reads the owners' databases.
+  recon-service:
+    <<: *service-env
+    build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: recon}}
+    environment:
+      - WALLET_DATABASE_URL=postgres://postgres:password@pgbouncer:5432/wallet_db?sslmode=disable
+      - PAYMENTS_DATABASE_URL=postgres://postgres:password@pgbouncer:5432/payments_db?sslmode=disable
+      - FX_DATABASE_URL=postgres://postgres:password@pgbouncer:5432/fx_db?sslmode=disable
+      - RECON_INTERVAL_SECONDS=${RECON_INTERVAL_SECONDS:-300}
+    depends_on:
+      pgbouncer: {condition: service_healthy}
+      consul: {condition: service_healthy}
 
 volumes:
   postgres_data:

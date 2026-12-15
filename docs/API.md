@@ -323,6 +323,17 @@ matches its hash. Record `head_seq`/`head_hash` somewhere outside the
 database from time to time: someone able to rewrite the whole table could
 recompute every hash, but not reproduce a head you kept elsewhere.
 
+### `GET /api/v1/admin/recon`
+Runs cross-service reconciliation now (it also runs every
+`RECON_INTERVAL_SECONDS`, default 5 min, feeding the
+`ReconciliationDiscrepancy` alert):
+```json
+{ "ran_at": "...", "checked": { "topups": 65, "payouts": 4, "fx": 4, "balances": 5955 },
+  "discrepancies": [ { "check": "fx", "id": "<quote id>", "expected_cents": 1000, "actual_cents": 0 } ] }
+```
+Per payment / payout / fx quote: the net amount its owner says moved vs
+what the wallet ledger holds; per wallet: balance vs ledger sum.
+
 ### `GET /api/v1/admin/audit/events?aggregate_id=...&limit=50`
 Every event for one aggregate (user or wallet id), newest first, as stored:
 `{ "events": [ { "seq": 812, "event": { "id": "...", "type": "wallet.transaction_completed", ... }, "hash": "..." } ] }`.

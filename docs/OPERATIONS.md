@@ -123,6 +123,24 @@ Neither needs manual action unless it persists; never refund by hand while
 a payout is `reversing` (the automatic refund would double it - it is
 idempotent only against itself).
 
+**Alert: `ReconciliationDiscrepancy`**
+`GET /api/v1/admin/recon` lists the ids. Read each as "the owner says X
+moved, the ledger says Y":
+- `topups`: completed payment without its `payment:<id>` deposit (credit
+  the user via the reconciler path, never by hand-editing balances) or a
+  deposit with no completed payment (find who wrote it: `idempotency_key`,
+  audit log by wallet id).
+- `payouts`: net of `payout:<id>` debit minus `payout-reversal:<id>`
+  refund differs from the payout's final status.
+- `fx`: an executed quote whose `fx:<id>` exchange row is missing or of
+  another amount. Real example from the lab (finding 12): a quote "executed"
+  against a client's 1-cent withdraw; voided the quote's execution fields
+  since no money had moved for it.
+- `balances`: a wallet's balance differs from its ledger sum - nothing in
+  the code path does that; treat as tampering, check the audit log.
+In-flight records (captured payments, pending/debited/reversing payouts,
+claimed quotes) are skipped, so a discrepancy that persists 10 min is real.
+
 **Symptom: `GET /api/v1/admin/audit/verify` returns `ok: false`**
 Treat as a security incident, not a bug: a stored event changed after it was
 written. Records from `broken_at_seq` on cannot be trusted; earlier ones can.
@@ -297,6 +315,9 @@ and Postgres wait events:
 | 8 | 3000 rps, `wal_sync_method=open_datasync` (202/s measured), pool 80 | **0 errors, p95 238 ms, p99 618 ms**; ~1.5% iterations dropped | remaining ceiling = fsync latency of a consumer disk + k6 sharing the CPU |
 | 9 | analytics_db refused connections for 15 s while deposits kept flowing | **150 of 150 events lost** to analytics | the consumer "skipped without committing" failed events, but kafka-go's reader had already moved past them, so the next successful commit skipped them for good → retry in place with backoff, `Permanent` errors to `domain-events.dlq`; re-run: 0 lost, now a chaos fault |
 | 10 | audit-service stopped under 400 rps, restarted with a 10.8k-event backlog | money-path deposit p95 7 ms during catch-up, same as without audit; catch-up ~350 events/s | hypothesis "per-event fsync of the audit chain starves wallet writes on the shared disk" **rejected**. One chaos run showed probe throughput falling ~3x during the analytics-DB fault (100% success); not reproduced in isolation, open |
+| 11 | code review while adding fx | `Transfer` from a USD to a KZT wallet moved cents 1:1 ($100 arrived as 100 KZT) | transfers require equal currencies; conversion only through fx quotes |
+| 12 | attack: withdraw with `Idempotency-Key: fx:<quote id>`, then execute the quote | quote marked executed, **no conversion happened** (wallet replayed the 1-cent withdraw as "done") | client keys namespaced (`client:`), a replayed key must match the operation type and amount; recon later flagged the damaged quote by id |
+| 13 | code review | billing passed the client's key to the wallet debit: a retried payment without `Idempotency-Key` could charge twice | billing derives `invoice:<id>` itself |
 
 Chaos (`make chaos`, final config): SIGKILL of a wallet or user replica, graceful
 stop of a gateway, Redis down, Kafka down 30 s — **100% of probe requests

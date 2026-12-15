@@ -210,6 +210,11 @@ VERIFY=$(curl -s "$BASE_URL/api/v1/admin/audit/verify" -H "X-Admin-Token: $ADMIN
 assert_eq "audit chain verifies" "True" "$(echo "$VERIFY" | jget "['ok']")"
 assert_eq "audit verify needs admin token" "403" "$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/v1/admin/audit/verify")"
 
+echo "--- recon: cross-service money reconciliation ---"
+RECON=$(curl -s "$BASE_URL/api/v1/admin/recon" -H "X-Admin-Token: $ADMIN_TOKEN")
+assert_eq "books reconcile: no discrepancies" "0" "$(echo "$RECON" | jcount "['discrepancies']")"
+if [ "$(echo "$RECON" | jget "['checked']['topups']")" -ge 8 ]; then pass "recon covered this run's top-ups"; else fail "recon covered this run's top-ups"; fi
+
 echo "--- async: notifications + analytics (Kafka fan-out) ---"
 sleep 2
 NOTIFS=$(curl -s "$BASE_URL/api/v1/notifications" -H "$AUTH")
