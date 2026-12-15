@@ -52,6 +52,20 @@ type Service struct {
 	healthServer   *http.Server
 	serviceID      string
 	shutdownTracer func(context.Context) error
+	shutdownHooks  []func()
+}
+
+// OnShutdown runs f after in-flight RPCs drain and before the DB pool
+// closes - the slot for stopping background workers that still use the DB.
+func (s *Service) OnShutdown(f func()) { s.shutdownHooks = append(s.shutdownHooks, f) }
+
+// RunInBackground runs worker until shutdown, then waits for it to return
+// before the DB pool is closed underneath it.
+func (s *Service) RunInBackground(worker func(ctx context.Context)) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); worker(ctx) }()
+	s.OnShutdown(func() { cancel(); <-done })
 }
 
 func New(ctx context.Context, serviceName string, opts Options) (*Service, error) {
@@ -182,6 +196,10 @@ func (s *Service) WaitForShutdown() {
 	defer cancel()
 	if err := s.healthServer.Shutdown(ctx); err != nil {
 		s.Logger.Warn("health server shutdown failed", zap.Error(err))
+	}
+
+	for _, hook := range s.shutdownHooks {
+		hook()
 	}
 
 	if s.DB != nil {

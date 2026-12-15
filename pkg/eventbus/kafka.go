@@ -79,6 +79,11 @@ func (p *Publisher) Publish(ctx context.Context, eventType, aggregateID, traceID
 	})
 }
 
+// WriteMessages sends pre-encoded messages (the outbox relay's path).
+func (p *Publisher) WriteMessages(ctx context.Context, msgs ...kafka.Message) error {
+	return p.writer.WriteMessages(ctx, msgs...)
+}
+
 func (p *Publisher) Close() error { return p.writer.Close() }
 
 // Handler processes one event. Returning an error prevents the offset from

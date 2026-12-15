@@ -13,6 +13,7 @@ import (
 	migrations "github.com/mrqwer/gateway-mesh/migrations/user"
 	"github.com/mrqwer/gateway-mesh/pkg/bootstrap"
 	"github.com/mrqwer/gateway-mesh/pkg/eventbus"
+	"github.com/mrqwer/gateway-mesh/pkg/outbox"
 	userpb "github.com/mrqwer/gateway-mesh/proto/user"
 )
 
@@ -28,7 +29,8 @@ func main() {
 	defer func() { _ = publisher.Close() }()
 
 	repo := repository.NewUserRepository(svc.DB)
-	userSvc := service.NewUserService(repo, publisher, svc.Logger)
+	userSvc := service.NewUserService(repo, svc.Logger)
+	svc.RunInBackground(outbox.NewRelay(svc.DB, publisher, svc.Logger, svc.Metrics.Registerer()).Run)
 	h := handler.NewUserHandler(userSvc, svc.Logger)
 	userpb.RegisterUserServiceServer(svc.GRPCServer, h)
 

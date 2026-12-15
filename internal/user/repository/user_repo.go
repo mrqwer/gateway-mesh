@@ -8,6 +8,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/mrqwer/gateway-mesh/pkg/events"
+	"github.com/mrqwer/gateway-mesh/pkg/outbox"
 )
 
 var (
@@ -30,9 +33,18 @@ func NewUserRepository(pool *pgxpool.Pool) *UserRepository {
 	return &UserRepository{pool: pool}
 }
 
+// Create inserts the user and its user.registered event atomically
+// (pkg/outbox): a registered user always gets the welcome notification,
+// even if Kafka is down at the moment of signup.
 func (r *UserRepository) Create(ctx context.Context, name, email, passwordHash string) (User, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return User{}, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
 	var u User
-	err := r.pool.QueryRow(ctx,
+	err = tx.QueryRow(ctx,
 		`INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3)
 		 RETURNING id, name, email, password_hash`,
 		name, email, passwordHash,
@@ -43,6 +55,14 @@ func (r *UserRepository) Create(ctx context.Context, name, email, passwordHash s
 			return User{}, ErrEmailTaken
 		}
 		return User{}, fmt.Errorf("insert user: %w", err)
+	}
+
+	payload := events.UserRegisteredPayload{UserID: u.ID, Email: u.Email, Name: u.Name}
+	if err := outbox.Enqueue(ctx, tx, "user-service", events.TypeUserRegistered, u.ID, payload); err != nil {
+		return User{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return User{}, fmt.Errorf("commit user: %w", err)
 	}
 	return u, nil
 }
