@@ -99,11 +99,11 @@ func New(ctx context.Context, serviceName string, opts Options) (*Service, error
 	}
 
 	if opts.UsesDB {
-		pool, err := db.Connect(ctx, cfg.DatabaseURL)
+		pool, err := db.Connect(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
 		if err != nil {
 			return nil, err
 		}
-		if err := db.Migrate(cfg.DatabaseURL, opts.MigrationsFS); err != nil {
+		if err := db.Migrate(cfg.MigrateDatabaseURL, opts.MigrationsFS); err != nil {
 			pool.Close()
 			return nil, err
 		}

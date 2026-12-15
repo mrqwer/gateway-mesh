@@ -24,13 +24,13 @@ import (
 // Connect opens a pooled Postgres connection. Pool sizing is intentionally
 // conservative per-instance (services scale horizontally, not by growing
 // one pool indefinitely) - see docs/OPERATIONS.md capacity notes.
-func Connect(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
+func Connect(ctx context.Context, databaseURL string, maxConns int32) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
 
-	cfg.MaxConns = 20
+	cfg.MaxConns = maxConns
 	cfg.MinConns = 2
 	cfg.MaxConnLifetime = 30 * time.Minute
 	cfg.MaxConnIdleTime = 5 * time.Minute
