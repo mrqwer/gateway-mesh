@@ -51,7 +51,6 @@ func main() {
 	if err != nil {
 		logger.Fatal("failed to create gateway", zap.Error(err))
 	}
-	defer gw.Close()
 
 	server := &http.Server{
 		Addr:         cfg.HTTPAddr(),
@@ -81,14 +80,16 @@ func waitForShutdown(server *http.Server, logger *zap.Logger, gw *gateway.Gatewa
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	gw.Close()
-
-	if err := server.Shutdown(ctx); err != nil {
-		logger.Error("gateway server forced to shutdown", zap.Error(err))
-	}
+	// Order matters for zero-downtime rollouts: leave discovery first, then
+	// drain in-flight HTTP requests, and only then close the gRPC clients
+	// those requests are still using.
 	if err := consul.DeregisterService("gateway-service-" + gw.Config.Host); err != nil {
 		logger.Warn("failed to deregister gateway from consul", zap.Error(err))
 	}
+	if err := server.Shutdown(ctx); err != nil {
+		logger.Error("gateway server forced to shutdown", zap.Error(err))
+	}
+	gw.Close()
 	if err := shutdownTracer(ctx); err != nil {
 		logger.Warn("tracer shutdown failed", zap.Error(err))
 	}

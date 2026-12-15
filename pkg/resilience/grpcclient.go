@@ -85,11 +85,15 @@ func retryUnaryInterceptor(maxAttempts int) grpc.UnaryClientInterceptor {
 // and a circuit breaker - the same stack for every inter-service call in
 // the mesh (gateway -> auth/user/wallet/billing/..., auth -> user,
 // billing -> wallet).
-func DialService(ctx context.Context, target, breakerName string, logger *zap.Logger) (*grpc.ClientConn, error) {
+func DialService(ctx context.Context, target, breakerName string, logger *zap.Logger, extra ...grpc.DialOption) (*grpc.ClientConn, error) {
 	cb := NewBreaker(breakerName)
 
-	conn, err := grpc.NewClient(target,
+	opts := append([]grpc.DialOption{
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		// Spread calls across every resolved replica. The default
+		// (pick_first) pins one long-lived HTTP/2 connection to a single
+		// instance, so adding replicas would add zero capacity.
+		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"round_robin":{}}]}`),
 		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{
 			Time:                10 * time.Second,
@@ -100,7 +104,9 @@ func DialService(ctx context.Context, target, breakerName string, logger *zap.Lo
 			retryUnaryInterceptor(3),
 			breakerUnaryInterceptor(cb),
 		),
-	)
+	}, extra...)
+
+	conn, err := grpc.NewClient(target, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("dial %s: %w", target, err)
 	}

@@ -8,6 +8,7 @@ package svcconfig
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -61,7 +62,7 @@ func Load(serviceName string) *Config {
 
 	cfg := &Config{
 		ServiceName: serviceName,
-		Host:        getString("SERVICE_HOST", serviceName),
+		Host:        getString("SERVICE_HOST", ownIP(serviceName)),
 		GRPCPort:    getString("GRPC_PORT", ports[0]),
 		HTTPPort:    getString("HTTP_PORT", ports[1]),
 		Environment: getString("ENVIRONMENT", "development"),
@@ -150,6 +151,28 @@ func splitCSV(value string) []string {
 		return []string{"*"}
 	}
 	return out
+}
+
+// ownIP is this replica's routable address, registered in Consul so callers
+// can reach each replica individually (client-side load balancing). Docker
+// and Kubernetes both map the container/pod hostname to its own IP in
+// /etc/hosts, so this needs no network call. Falls back to the shared
+// service name (one replica only) when the lookup fails, e.g. `go run`.
+func ownIP(fallback string) string {
+	host, err := os.Hostname()
+	if err != nil {
+		return fallback
+	}
+	addrs, err := net.LookupHost(host)
+	if err != nil {
+		return fallback
+	}
+	for _, a := range addrs {
+		if ip := net.ParseIP(a); ip != nil && !ip.IsLoopback() {
+			return a
+		}
+	}
+	return fallback
 }
 
 func defaultDatabaseURL(serviceName string) string {
