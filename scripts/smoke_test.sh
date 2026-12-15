@@ -95,8 +95,11 @@ assert_eq "wallet debited by invoice amount" "3800" "$BALANCE_AFTER"
 
 echo "--- async: notifications + analytics (Kafka fan-out) ---"
 sleep 2
-NOTIF_COUNT=$(curl -s "$BASE_URL/api/v1/notifications" -H "$AUTH" | jcount "['notifications']")
+NOTIFS=$(curl -s "$BASE_URL/api/v1/notifications" -H "$AUTH")
+NOTIF_COUNT=$(echo "$NOTIFS" | jcount "['notifications']")
 if [ "$NOTIF_COUNT" -ge 1 ]; then pass "notifications populated via Kafka consumer"; else fail "notifications populated via Kafka consumer"; fi
+FOREIGN=$(echo "$NOTIFS" | python3 -c "import json,sys; print(sum(n['user_id'] != '$USER_ID' for n in json.load(sys.stdin)['notifications']))")
+assert_eq "notifications contain only the caller's own" "0" "$FOREIGN"
 
 REPORTS_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/v1/analytics/reports" -H "$AUTH")
 assert_eq "analytics reports endpoint returns 200" "200" "$REPORTS_CODE"

@@ -5,21 +5,18 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/mrqwer/gateway-mesh/internal/gateway/middleware"
 	"github.com/mrqwer/gateway-mesh/pkg/apperr"
 	"github.com/mrqwer/gateway-mesh/proto/notification"
 )
 
-// ListNotifications returns recent notifications. The current proto
-// contract (proto/notification/notification.proto) doesn't carry a
-// user_id filter on ListNotifications, so this is a recent-activity feed
-// rather than a per-user inbox - see docs/API.md for the documented
-// limitation and the contract change that would add filtering.
+// ListNotifications returns the caller's own notifications, newest first.
 func ListNotifications(clients *ServiceClients) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx, cancel := withTimeout(c)
 		defer cancel()
 
-		resp, err := clients.Notification.ListNotifications(ctx, &notification.ListNotificationsRequest{})
+		resp, err := clients.Notification.ListNotifications(ctx, &notification.ListNotificationsRequest{UserId: middleware.CurrentUserID(c)})
 		if err != nil {
 			apperr.Write(c, err)
 			return
