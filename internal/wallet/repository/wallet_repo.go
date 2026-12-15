@@ -44,6 +44,7 @@ var (
 	ErrInsufficientFunds = errors.New("insufficient funds")
 	ErrCurrencyMismatch  = errors.New("wallets have different currencies")
 	ErrNotSameOwner      = errors.New("exchange is only between the same user's wallets")
+	ErrIdempotencyReuse  = errors.New("idempotency key already used for a different operation")
 )
 
 type Wallet struct {
@@ -138,7 +139,7 @@ func (r *WalletRepository) Deposit(ctx context.Context, walletID string, amountC
 	}
 	defer func() { _ = dbtx.Rollback(ctx) }()
 
-	if existing, ok, err := findExistingTx(ctx, dbtx, walletID, idemKey); err != nil {
+	if existing, ok, err := findExistingTx(ctx, dbtx, walletID, idemKey, "deposit", amountCents); err != nil {
 		return Transaction{}, err
 	} else if ok {
 		return existing, nil
@@ -171,7 +172,7 @@ func (r *WalletRepository) Withdraw(ctx context.Context, walletID string, amount
 	}
 	defer func() { _ = dbtx.Rollback(ctx) }()
 
-	if existing, ok, err := findExistingTx(ctx, dbtx, walletID, idemKey); err != nil {
+	if existing, ok, err := findExistingTx(ctx, dbtx, walletID, idemKey, "withdraw", amountCents); err != nil {
 		return Transaction{}, err
 	} else if ok {
 		return existing, nil
@@ -239,7 +240,7 @@ func (r *WalletRepository) move(ctx context.Context, fromWalletID, toWalletID st
 	}
 	defer func() { _ = dbtx.Rollback(ctx) }()
 
-	if existing, ok, err := findExistingTx(ctx, dbtx, fromWalletID, idemKey); err != nil {
+	if existing, ok, err := findExistingTx(ctx, dbtx, fromWalletID, idemKey, kind+"_out", amountOut); err != nil {
 		return Transaction{}, err
 	} else if ok {
 		return existing, nil
@@ -360,7 +361,11 @@ func currentBalance(ctx context.Context, dbtx pgx.Tx, walletID string) (int64, e
 	return balance, nil
 }
 
-func findExistingTx(ctx context.Context, q queryRower, walletID, idemKey string) (Transaction, bool, error) {
+// findExistingTx returns the earlier result of a replayed request. A key
+// that was used for another operation type or amount is an error, never a
+// silent "already done": otherwise a key chosen by one caller could make a
+// different caller's operation look completed without moving any money.
+func findExistingTx(ctx context.Context, q queryRower, walletID, idemKey, txType string, amountCents int64) (Transaction, bool, error) {
 	if idemKey == "" {
 		return Transaction{}, false, nil
 	}
@@ -375,6 +380,9 @@ func findExistingTx(ctx context.Context, q queryRower, walletID, idemKey string)
 			return Transaction{}, false, nil
 		}
 		return Transaction{}, false, fmt.Errorf("check idempotency: %w", err)
+	}
+	if t.Type != txType || t.AmountCents != amountCents {
+		return Transaction{}, false, fmt.Errorf("%w (was %s of %d)", ErrIdempotencyReuse, t.Type, t.AmountCents)
 	}
 	return t, true, nil
 }
