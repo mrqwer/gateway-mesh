@@ -130,7 +130,7 @@ func (s *Service) Start() error {
 	}
 	s.grpcListener = lis
 
-	s.serviceID = s.Name + "-" + s.Config.GRPCPort
+	s.serviceID = s.Name + "-" + s.Config.Host // unique per replica, see registry.RegisterService
 	if err := s.Registry.RegisterService(s.serviceID, s.Name, s.Config.Host, mustInt(s.Config.GRPCPort)); err != nil {
 		return err
 	}

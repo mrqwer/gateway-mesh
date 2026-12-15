@@ -1,7 +1,10 @@
 package registry
 
 import (
+	"context"
 	"fmt"
+	"strconv"
+	"time"
 
 	"github.com/hashicorp/consul/api"
 )
@@ -22,6 +25,9 @@ func NewConsulRegistry(address string) (*ConsulRegistry, error) {
 	return &ConsulRegistry{client: client}, nil
 }
 
+// RegisterService registers one *instance*. serviceID must be unique per
+// replica (bootstrap uses name + hostname): with a shared ID every replica
+// overwrites the others, and the first one to shut down deregisters them all.
 func (c *ConsulRegistry) RegisterService(serviceID, serviceName, address string, port int) error {
 	registration := &api.AgentServiceRegistration{
 		ID:      serviceID,
@@ -30,31 +36,37 @@ func (c *ConsulRegistry) RegisterService(serviceID, serviceName, address string,
 		Port:    port,
 		Check: &api.AgentServiceCheck{
 			TCP:      fmt.Sprintf("%s:%d", address, port),
-			Interval: "10s",
-			Timeout:  "5s",
+			Interval: "5s",
+			Timeout:  "2s",
+			// A replica killed with SIGKILL/OOM never deregisters itself;
+			// reap it instead of leaving a critical entry forever.
+			DeregisterCriticalServiceAfter: "1m",
 		},
 	}
 
 	return c.client.Agent().ServiceRegister(registration)
 }
 
-func (c *ConsulRegistry) DiscoverService(serviceName string) (string, error) {
-	services, _, err := c.client.Health().Service(serviceName, "", true, nil)
+// Instances returns every healthy "host:port" of serviceName. With a
+// non-zero waitIndex it is a Consul blocking query: it returns as soon as
+// the instance set changes, or after waitTime with the same set. The
+// returned index is passed back in on the next call.
+func (c *ConsulRegistry) Instances(ctx context.Context, serviceName string, waitIndex uint64, waitTime time.Duration) ([]string, uint64, error) {
+	opts := (&api.QueryOptions{WaitIndex: waitIndex, WaitTime: waitTime}).WithContext(ctx)
+	services, meta, err := c.client.Health().Service(serviceName, "", true, opts)
 	if err != nil {
-		return "", fmt.Errorf("failed to discover service %s: %w", serviceName, err)
+		return nil, 0, fmt.Errorf("discover %s: %w", serviceName, err)
 	}
 
-	if len(services) == 0 {
-		return "", fmt.Errorf("no healthy instances of %s found", serviceName)
+	addrs := make([]string, 0, len(services))
+	for _, s := range services {
+		host := s.Service.Address
+		if host == "" {
+			host = s.Node.Address
+		}
+		addrs = append(addrs, host+":"+strconv.Itoa(s.Service.Port))
 	}
-
-	service := services[0]
-	address := service.Service.Address
-	if address == "" {
-		address = service.Node.Address
-	}
-
-	return fmt.Sprintf("%s:%d", address, service.Service.Port), nil
+	return addrs, meta.LastIndex, nil
 }
 
 func (c *ConsulRegistry) DeregisterService(serviceID string) error {
