@@ -68,15 +68,9 @@ func (r *NotificationRepository) GetByID(ctx context.Context, id string) (Notifi
 }
 
 func (r *NotificationRepository) List(ctx context.Context, userID string) ([]Notification, error) {
-	query := `SELECT id, user_id, channel, message, status, source_event_id, created_at FROM notifications`
-	args := []any{}
-	if userID != "" {
-		query += ` WHERE user_id = $1`
-		args = append(args, userID)
-	}
-	query += ` ORDER BY created_at DESC LIMIT 200`
-
-	rows, err := r.pool.Query(ctx, query, args...)
+	rows, err := r.pool.Query(ctx,
+		`SELECT id, user_id, channel, message, status, source_event_id, created_at
+		 FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT 200`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list notifications: %w", err)
 	}

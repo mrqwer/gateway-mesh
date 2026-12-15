@@ -31,7 +31,10 @@ message GetNotificationResponse {
   string status = 4;
 }
 
-message ListNotificationsRequest {}
+message ListNotificationsRequest {
+  // Required: notifications are personal data, never listed across users.
+  string user_id = 1;
+}
 
 message ListNotificationsResponse {
   repeated GetNotificationResponse notifications = 1;

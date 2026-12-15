@@ -192,14 +192,10 @@ partial-failure crash safe (see `docs/ARCHITECTURE.md` §4).
 ## Notifications
 
 ### `GET /api/v1/notifications`
-Auth required, but **not** filtered by the caller — returns recent notifications
-across all users. This is a known, documented gap: the underlying gRPC contract
-(`proto/notification/notification.proto`) doesn't carry a `user_id` filter yet.
-Adding one is a small, additive proto change (see `docs/ARCHITECTURE.md` §11).
-Notifications are created asynchronously by the notification-service's Kafka
-consumer (welcome messages on registration, payment confirmations on invoice
-payment) — expect a short delay (typically well under a second) after the
-triggering action before a new notification shows up here.
+Auth required. Returns the caller's own notifications, newest first (up to
+200). Notifications are created asynchronously by notification-service's
+Kafka consumer (welcome on registration, payment confirmations, declined
+payments) - expect a short delay after the triggering action.
 
 ```json
 { "notifications": [

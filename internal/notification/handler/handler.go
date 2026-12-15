@@ -36,7 +36,10 @@ func (h *NotificationHandler) GetNotification(ctx context.Context, req *notifica
 }
 
 func (h *NotificationHandler) ListNotifications(ctx context.Context, req *notificationpb.ListNotificationsRequest) (*notificationpb.ListNotificationsResponse, error) {
-	notifications, err := h.svc.ListNotifications(ctx, "")
+	if req.GetUserId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "user_id is required")
+	}
+	notifications, err := h.svc.ListNotifications(ctx, req.GetUserId())
 	if err != nil {
 		h.logger.Error("unmapped error, returning Internal", zap.Error(err))
 		return nil, status.Error(codes.Internal, "internal error")
