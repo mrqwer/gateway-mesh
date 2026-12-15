@@ -104,6 +104,14 @@ paging destination in a demo) — see `docs/ARCHITECTURE.md` §11 for the wiring
    stuck consumer instead shows as elevated *end-to-end* latency for that async
    effect while the gRPC path itself stays fast).
 
+**Symptom: `GET /api/v1/admin/audit/verify` returns `ok: false`**
+Treat as a security incident, not a bug: a stored event changed after it was
+written. Records from `broken_at_seq` on cannot be trusted; earlier ones can.
+Do not "fix" the row (the table is append-only by trigger; editing it needs a
+superuser disabling that trigger, which is itself the finding). Compare with
+the source of truth (wallet ledger, `domain-events` if still retained) and
+with the last `head_hash` recorded outside the database.
+
 **Symptom: events in `domain-events.dlq`**
 A consumer met an event it can never process (malformed envelope or payload)
 and parked it there instead of blocking its partition. Each message carries

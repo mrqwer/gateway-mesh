@@ -1,7 +1,7 @@
 # gateway-mesh
 
-Fintech-платформа на микросервисах на Go: API-шлюз перед семью доменными
-сервисами (auth, user, wallet, billing, notification, analytics, risk),
+Fintech-платформа на микросервисах на Go: API-шлюз перед восемью доменными
+сервисами (auth, user, wallet, billing, notification, analytics, risk, audit),
 взаимодействующими по gRPC, координируемыми через Consul, слабо связанными
 через Kafka, с отдельной базой Postgres на каждый сервис и полным стеком
 observability.
@@ -61,6 +61,7 @@ curl -s http://localhost:8080/health
 | `notification` | Kafka-консьюмер → лог уведомлений | gRPC (чтение) + Kafka | `notification_db` |
 | `analytics` | Kafka-консьюмер → дневные агрегированные метрики | gRPC (чтение) + Kafka | `analytics_db` |
 | `risk` | Антифрод для каждого исходящего платежа: лимиты суммы, частоты и дневной суммы, блок-лист | gRPC | `risk_db` + счётчики в Redis |
+| `audit` | Kafka-консьюмер → неизменяемый журнал всех событий в хеш-цепочке с проверкой подделки | gRPC (админ) + Kafka | `audit_db` |
 
 Инфраструктура: Postgres (один инстанс, отдельная база на сервис), Kafka
 (KRaft, один брокер), Consul (service discovery), Redis (распределённый

@@ -117,6 +117,16 @@ assert_eq "admin unblocks user" "200" "$(curl -s -o /dev/null -w "%{http_code}" 
   -H "X-Admin-Token: $ADMIN_TOKEN")"
 assert_eq "unblocked user can withdraw again" "200" "$(wd smoke-wd-unblocked 100)"
 
+echo "--- audit: hash-chained event log ---"
+for _ in $(seq 1 20); do
+  AUDIT=$(curl -s "$BASE_URL/api/v1/admin/audit/events?aggregate_id=$WALLET_ID&limit=200" -H "X-Admin-Token: $ADMIN_TOKEN")
+  [ "$(echo "$AUDIT" | jcount "['events']")" -ge 4 ] && break; sleep 0.5
+done
+if [ "$(echo "$AUDIT" | jcount "['events']")" -ge 4 ]; then pass "wallet's events land in the audit log"; else fail "wallet's events land in the audit log"; fi
+VERIFY=$(curl -s "$BASE_URL/api/v1/admin/audit/verify" -H "X-Admin-Token: $ADMIN_TOKEN")
+assert_eq "audit chain verifies" "True" "$(echo "$VERIFY" | jget "['ok']")"
+assert_eq "audit verify needs admin token" "403" "$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/v1/admin/audit/verify")"
+
 echo "--- async: notifications + analytics (Kafka fan-out) ---"
 sleep 2
 NOTIFS=$(curl -s "$BASE_URL/api/v1/notifications" -H "$AUTH")

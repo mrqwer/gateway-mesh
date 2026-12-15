@@ -64,3 +64,10 @@ scrape_configs:
         type: A
         port: 8007
         refresh_interval: 5s
+
+  - job_name: audit-service
+    dns_sd_configs:
+      - names: ["audit-service"]
+        type: A
+        port: 8008
+        refresh_interval: 5s

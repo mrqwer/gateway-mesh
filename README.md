@@ -1,7 +1,7 @@
 # gateway-mesh
 
-A fintech-shaped microservices platform in Go: an API gateway in front of seven
-domain services (auth, user, wallet, billing, notification, analytics, risk),
+A fintech-shaped microservices platform in Go: an API gateway in front of eight
+domain services (auth, user, wallet, billing, notification, analytics, risk, audit),
 talking over gRPC, coordinated through Consul, decoupled through Kafka, with
 Postgres-per-service storage and a full observability stack.
 
@@ -56,6 +56,7 @@ Then read, in this order:
 | `notification` | Kafka consumer → notification log | gRPC (read) + Kafka | `notification_db` |
 | `analytics` | Kafka consumer → daily aggregate metrics | gRPC (read) + Kafka | `analytics_db` |
 | `risk` | Fraud checks on every outgoing payment: amount, velocity and daily limits, blocklist | gRPC | `risk_db` + Redis counters |
+| `audit` | Kafka consumer → append-only, hash-chained log of every event, with tamper verification | gRPC (admin) + Kafka | `audit_db` |
 
 Infrastructure: Postgres (one instance, one database per service), Kafka
 (KRaft, single broker), Consul (service discovery), Redis (distributed rate

@@ -242,6 +242,20 @@ Blocks every outgoing movement for the user (`reason: blocked`).
 ### `DELETE /api/v1/admin/risk/blocks/{user_id}`
 Lifts the block.
 
+### `GET /api/v1/admin/audit/verify`
+Recomputes the audit-service hash chain over every stored event.
+```json
+{ "ok": true, "checked": 24158, "broken_at_seq": 0, "head_seq": 24651, "head_hash": "6838...c822d" }
+```
+`ok: false` with `broken_at_seq` = first record whose content no longer
+matches its hash. Record `head_seq`/`head_hash` somewhere outside the
+database from time to time: someone able to rewrite the whole table could
+recompute every hash, but not reproduce a head you kept elsewhere.
+
+### `GET /api/v1/admin/audit/events?aggregate_id=...&limit=50`
+Every event for one aggregate (user or wallet id), newest first, as stored:
+`{ "events": [ { "seq": 812, "event": { "id": "...", "type": "wallet.transaction_completed", ... }, "hash": "..." } ] }`.
+
 ## Analytics
 
 Read-only aggregate metrics, populated asynchronously the same way as
