@@ -126,6 +126,10 @@ func setupRouter(clients *handlers.ServiceClients, logger *zap.Logger, metrics *
 			protected.POST("/payments/topups", handlers.CreateTopUp(clients))
 			protected.GET("/payments", handlers.ListPayments(clients))
 			protected.GET("/payments/:id", handlers.GetPayment(clients))
+			protected.GET("/fx/rates", handlers.GetFxRates(clients))
+			protected.POST("/fx/quotes", handlers.CreateFxQuote(clients))
+			protected.POST("/fx/quotes/:id/execute", handlers.ExecuteFxQuote(clients))
+
 			protected.POST("/payouts", handlers.CreatePayout(clients))
 			protected.GET("/payouts", handlers.ListPayouts(clients))
 			protected.GET("/payouts/:id", handlers.GetPayout(clients))

@@ -31,6 +31,7 @@ resources:
   - risk.yaml
   - audit.yaml
   - payments.yaml
+  - fx.yaml
   - ingress.yaml
 
 # config/ holds COPIES of deploy/observability/ and deploy/postgres/

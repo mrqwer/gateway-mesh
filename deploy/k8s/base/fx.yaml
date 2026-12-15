@@ -1,0 +1,89 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fx-service
+  namespace: gateway-mesh
+  labels:
+    app.kubernetes.io/name: fx-service
+    app.kubernetes.io/part-of: gateway-mesh
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fx-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: fx-service
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8010"
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001}
+      containers:
+        - name: fx-service
+          image: gateway-mesh-fx-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {containerPort: 50060, name: grpc}
+            - {containerPort: 8010, name: http}
+          envFrom:
+            - configMapRef: {name: app-config}
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: app-secrets, key: POSTGRES_PASSWORD}}
+            - name: DATABASE_URL
+              value: "postgres://postgres:$(POSTGRES_PASSWORD)@pgbouncer:5432/fx_db?sslmode=disable"
+            # Migrations bypass PgBouncer (session-level advisory lock).
+            - name: MIGRATE_DATABASE_URL
+              value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres:5432/fx_db?sslmode=disable"
+          readinessProbe:
+            httpGet: {path: /health, port: 8010}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: 8010}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 96Mi}
+            limits: {cpu: 500m, memory: 192Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fx-service
+  namespace: gateway-mesh
+spec:
+  selector:
+    app.kubernetes.io/name: fx-service
+  ports:
+    - {name: grpc, port: 50060, targetPort: 50060}
+    - {name: http, port: 8010, targetPort: 8010}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: fx-service
+  namespace: gateway-mesh
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: fx-service}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: fx-service
+  namespace: gateway-mesh
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: fx-service}
+  # Kafka consumer: replicas beyond the domain-events topic's partition
+  # count (3, see kafka-init-job.yaml) sit idle inside this consumer
+  # group - raise the topic's partition count before raising maxReplicas
+  # past that (see docs/OPERATIONS.md §6).
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}

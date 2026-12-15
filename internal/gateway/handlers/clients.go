@@ -13,6 +13,7 @@ import (
 	"github.com/mrqwer/gateway-mesh/proto/audit"
 	"github.com/mrqwer/gateway-mesh/proto/auth"
 	"github.com/mrqwer/gateway-mesh/proto/billing"
+	"github.com/mrqwer/gateway-mesh/proto/fx"
 	"github.com/mrqwer/gateway-mesh/proto/notification"
 	"github.com/mrqwer/gateway-mesh/proto/payments"
 	"github.com/mrqwer/gateway-mesh/proto/risk"
@@ -33,6 +34,7 @@ type ServiceClients struct {
 	Risk         risk.RiskServiceClient
 	Audit        audit.AuditServiceClient
 	Payments     payments.PaymentsServiceClient
+	Fx           fx.FxServiceClient
 
 	connections []*grpc.ClientConn
 	logger      *zap.Logger
@@ -107,6 +109,12 @@ func NewServiceClients(ctx context.Context, consul *registry.ConsulRegistry, log
 		return nil, err
 	}
 	clients.Payments = payments.NewPaymentsServiceClient(paymentsConn)
+
+	fxConn, err := dial("fx")
+	if err != nil {
+		return nil, err
+	}
+	clients.Fx = fx.NewFxServiceClient(fxConn)
 
 	logger.Info("connected to all downstream services")
 	return clients, nil

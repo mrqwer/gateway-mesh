@@ -172,6 +172,25 @@ O3=$(payout smoke-po-3 999999999 tok_visa)
 assert_eq "payout above the risk limit declined (payouts are risk-checked)" "failed declined_by_risk" "$(echo "$O3" | jget "['status']") $(echo "$O3" | jget "['failure_reason']")"
 assert_eq "declined payout moved no money" "$((B0 - 400))" "$(balance)"
 
+echo "--- fx: multi-currency wallets ---"
+KZT_WALLET=$(curl -s -X POST "$BASE_URL/api/v1/wallets" -H "$AUTH" -H 'Content-Type: application/json' -d '{"currency":"KZT"}' | jget "['id']")
+assert_eq "transfer across currencies refused (no silent 1:1)" "409" "$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE_URL/api/v1/wallets/$WALLET_ID/transfer" \
+  -H "$AUTH" -H 'Content-Type: application/json' -d "{\"to_wallet_id\":\"$KZT_WALLET\",\"amount_cents\":100}")"
+assert_eq "rates list KZT" "470.000000" "$(curl -s "$BASE_URL/api/v1/fx/rates" -H "$AUTH" | jget "['per_usd']['KZT']")"
+QUOTE=$(curl -s -X POST "$BASE_URL/api/v1/fx/quotes" -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"from_currency":"USD","to_currency":"KZT","amount_cents":1000}')
+QUOTE_ID=$(echo "$QUOTE" | jget "['id']")
+assert_eq "quote: \$10 -> 4676.50 KZT after 0.5% spread" "467650" "$(echo "$QUOTE" | jget "['amount_in_cents']")"
+B0=$(balance)
+exec_quote() { curl -s -X POST "$BASE_URL/api/v1/fx/quotes/$QUOTE_ID/execute" -H "$AUTH" -H 'Content-Type: application/json' -d "{\"from_wallet_id\":\"$1\",\"to_wallet_id\":\"$2\"}"; }
+TX1=$(exec_quote "$WALLET_ID" "$KZT_WALLET" | jget "['transaction_id']")
+assert_eq "USD wallet debited by the quote" "$((B0 - 1000))" "$(balance)"
+assert_eq "KZT wallet credited by the quote" "467650" "$(curl -s "$BASE_URL/api/v1/wallets/$KZT_WALLET" -H "$AUTH" | jget "['balance_cents']")"
+assert_eq "executing a quote again is idempotent" "$TX1" "$(exec_quote "$WALLET_ID" "$KZT_WALLET" | jget "['transaction_id']")"
+assert_eq "quote cannot be reused for other wallets" "409" "$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE_URL/api/v1/fx/quotes/$QUOTE_ID/execute" \
+  -H "$AUTH" -H 'Content-Type: application/json' -d "{\"from_wallet_id\":\"$KZT_WALLET\",\"to_wallet_id\":\"$WALLET_ID\"}")"
+assert_eq "balance unchanged by the refused reuse" "$((B0 - 1000))" "$(balance)"
+
 echo "--- audit: hash-chained event log ---"
 for _ in $(seq 1 20); do
   AUDIT=$(curl -s "$BASE_URL/api/v1/admin/audit/events?aggregate_id=$WALLET_ID&limit=200" -H "X-Admin-Token: $ADMIN_TOKEN")

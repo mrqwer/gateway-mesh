@@ -1,0 +1,51 @@
+syntax = "proto3";
+
+package fx;
+option go_package = "github.com/mrqwer/gateway-mesh/proto/fx";
+
+// FxService converts between a user's wallets in different currencies.
+// A quote fixes the rate and both amounts for a short TTL; executing it
+// moves the money once (wallet Exchange), never at a different rate.
+service FxService {
+  rpc GetRates(GetRatesRequest) returns (GetRatesResponse);
+  rpc CreateQuote(CreateQuoteRequest) returns (Quote);
+  rpc ExecuteQuote(ExecuteQuoteRequest) returns (ExecuteQuoteResponse);
+}
+
+message GetRatesRequest {}
+
+message GetRatesResponse {
+  // units of each currency per 1 USD, mid-market (before spread)
+  map<string, string> per_usd = 1;
+  int32 spread_bps = 2;
+}
+
+message CreateQuoteRequest {
+  string user_id = 1;
+  string from_currency = 2;
+  string to_currency = 3;
+  int64 amount_out_cents = 4;
+}
+
+message Quote {
+  string id = 1;
+  string from_currency = 2;
+  string to_currency = 3;
+  int64 amount_out_cents = 4;
+  int64 amount_in_cents = 5;
+  string rate = 6; // to per from, spread included
+  string expires_at = 7;
+  string status = 8; // open | executed | expired
+}
+
+message ExecuteQuoteRequest {
+  string user_id = 1;
+  string quote_id = 2;
+  string from_wallet_id = 3;
+  string to_wallet_id = 4;
+}
+
+message ExecuteQuoteResponse {
+  Quote quote = 1;
+  string transaction_id = 2;
+}

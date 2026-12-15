@@ -65,7 +65,7 @@ jobs:
     needs: [test]
     strategy:
       matrix:
-        service: [gateway, auth, user, wallet, billing, notification, analytics, risk, audit, payments, psp-sim]
+        service: [gateway, auth, user, wallet, billing, notification, analytics, risk, audit, payments, psp-sim, fx]
     steps:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.service }} image
@@ -84,7 +84,7 @@ jobs:
     needs: [docker-build]
     strategy:
       matrix:
-        service: [gateway, auth, user, wallet, billing, notification, analytics, risk, audit, payments, psp-sim]
+        service: [gateway, auth, user, wallet, billing, notification, analytics, risk, audit, payments, psp-sim, fx]
     steps:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.service }} image
