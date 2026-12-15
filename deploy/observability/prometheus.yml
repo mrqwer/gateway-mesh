@@ -5,31 +5,55 @@ global:
 rule_files:
   - /etc/prometheus/alert_rules.yml
 
+# DNS service discovery instead of static targets: with N replicas behind
+# one name, a static target scrapes whichever replica DNS returns and
+# silently drops the rest. An A-record lookup returns every replica.
 scrape_configs:
   - job_name: gateway
-    static_configs:
-      - targets: ["gateway-service:8080"]
+    dns_sd_configs:
+      - names: ["gateway-service"]
+        type: A
+        port: 8080
+        refresh_interval: 5s
 
   - job_name: auth-service
-    static_configs:
-      - targets: ["auth-service:8001"]
+    dns_sd_configs:
+      - names: ["auth-service"]
+        type: A
+        port: 8001
+        refresh_interval: 5s
 
   - job_name: user-service
-    static_configs:
-      - targets: ["user-service:8002"]
+    dns_sd_configs:
+      - names: ["user-service"]
+        type: A
+        port: 8002
+        refresh_interval: 5s
 
   - job_name: wallet-service
-    static_configs:
-      - targets: ["wallet-service:8003"]
+    dns_sd_configs:
+      - names: ["wallet-service"]
+        type: A
+        port: 8003
+        refresh_interval: 5s
 
   - job_name: billing-service
-    static_configs:
-      - targets: ["billing-service:8004"]
+    dns_sd_configs:
+      - names: ["billing-service"]
+        type: A
+        port: 8004
+        refresh_interval: 5s
 
   - job_name: notification-service
-    static_configs:
-      - targets: ["notification-service:8005"]
+    dns_sd_configs:
+      - names: ["notification-service"]
+        type: A
+        port: 8005
+        refresh_interval: 5s
 
   - job_name: analytics-service
-    static_configs:
-      - targets: ["analytics-service:8006"]
+    dns_sd_configs:
+      - names: ["analytics-service"]
+        type: A
+        port: 8006
+        refresh_interval: 5s
