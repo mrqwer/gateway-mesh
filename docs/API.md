@@ -229,6 +229,24 @@ settled by the reconciler), anything else succeeds.
 The caller's payment / last 50 payments. Poll the first until `status`
 is final; a notification is also sent.
 
+## Payouts (wallet → card)
+
+`POST /api/v1/payouts` debits the wallet first (risk-checked like every
+withdraw), then asks the PSP to pay out. If the PSP fails, the debit is
+reversed by an idempotent refund. Statuses: `pending` → `debited` →
+`completed`; `failed` either without money having moved
+(`insufficient_funds`, `declined_by_risk`, `invalid_wallet`) or after the
+refund (`destination_closed`, ...); `reversing` while the refund is in flight.
+
+```json
+// POST /api/v1/payouts  (Auth + Idempotency-Key)
+{ "wallet_id": "...", "amount_cents": 400, "destination": "tok_visa" }
+// 202
+{ "id": "...", "status": "debited", "failure_reason": "", ... }
+```
+`GET /api/v1/payouts/{id}`, `GET /api/v1/payouts` (the caller's last 50).
+psp-sim: destination `tok_payout_fail` fails with `destination_closed`.
+
 ## Risk (fraud checks)
 
 Every withdraw and transfer (including invoice payments, which withdraw from

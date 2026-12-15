@@ -11,7 +11,39 @@ service PaymentsService {
   rpc CreateTopUp(CreateTopUpRequest) returns (Payment);
   rpc GetPayment(GetPaymentRequest) returns (Payment);
   rpc ListPayments(ListPaymentsRequest) returns (ListPaymentsResponse);
+
+  // Payouts: debit the wallet first (risk-checked like any withdraw), then
+  // ask the PSP to pay out; if the PSP fails, the debit is reversed.
+  // pending -> debited -> completed | pending -> failed |
+  // debited -> reversing -> failed (refunded).
+  rpc CreatePayout(CreatePayoutRequest) returns (Payout);
+  rpc GetPayout(GetPayoutRequest) returns (Payout);
+  rpc ListPayouts(ListPaymentsRequest) returns (ListPayoutsResponse);
 }
+
+message CreatePayoutRequest {
+  string user_id = 1;
+  string wallet_id = 2;
+  int64 amount_cents = 3;
+  string currency = 4;
+  string destination = 5; // PSP token of the card/account
+  string idempotency_key = 6;
+}
+
+message Payout {
+  string id = 1;
+  string user_id = 2;
+  string wallet_id = 3;
+  int64 amount_cents = 4;
+  string currency = 5;
+  string status = 6;
+  string failure_reason = 7;
+  string created_at = 8;
+}
+
+message GetPayoutRequest { string id = 1; }
+
+message ListPayoutsResponse { repeated Payout payouts = 1; }
 
 message CreateTopUpRequest {
   string user_id = 1;

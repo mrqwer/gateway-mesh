@@ -147,6 +147,21 @@ done
 B1=$(balance)
 [ $((B1 - B0)) = 1000 ] && pass "payments: wallet credited exactly once each (+1000)" || fail "payments: wallet changed by $((B1 - B0)), want +1000"
 
+echo "--- wallet-service down when a failed payout must be reversed ---"
+B0=$(balance)
+PO=$(curl -s -X POST "$BASE_URL/api/v1/payouts" -H "$AUTH" -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: chaos-$RUN-po" -d "{\"wallet_id\":\"$WALLET_ID\",\"amount_cents\":700,\"destination\":\"tok_payout_fail\"}" | jget "['id']")
+docker compose kill wallet-service >/dev/null 2>&1 # PSP's failure webhook lands in 1-2 s: refund cannot run
+sleep 10
+wait_healthy
+for _ in $(seq 1 60); do
+  [ "$(curl -s "$BASE_URL/api/v1/payouts/$PO" -H "$AUTH" | jget "['status']")" = "failed" ] && break
+  sleep 1
+done
+B1=$(balance)
+[ "$B1" = "$B0" ] && pass "payouts: debit reversed after wallet came back (balance restored)" \
+  || fail "payouts: balance $B1, want $B0 (status $(curl -s "$BASE_URL/api/v1/payouts/$PO" -H "$AUTH" | jget "['status']"))"
+
 echo "--- invariants ---"
 MISMATCH=$(psql_q wallet_db "
   SELECT count(*) FROM wallets w

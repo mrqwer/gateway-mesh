@@ -22,6 +22,9 @@ const (
 	PaymentsService_CreateTopUp_FullMethodName  = "/payments.PaymentsService/CreateTopUp"
 	PaymentsService_GetPayment_FullMethodName   = "/payments.PaymentsService/GetPayment"
 	PaymentsService_ListPayments_FullMethodName = "/payments.PaymentsService/ListPayments"
+	PaymentsService_CreatePayout_FullMethodName = "/payments.PaymentsService/CreatePayout"
+	PaymentsService_GetPayout_FullMethodName    = "/payments.PaymentsService/GetPayout"
+	PaymentsService_ListPayouts_FullMethodName  = "/payments.PaymentsService/ListPayouts"
 )
 
 // PaymentsServiceClient is the client API for PaymentsService service.
@@ -36,6 +39,13 @@ type PaymentsServiceClient interface {
 	CreateTopUp(ctx context.Context, in *CreateTopUpRequest, opts ...grpc.CallOption) (*Payment, error)
 	GetPayment(ctx context.Context, in *GetPaymentRequest, opts ...grpc.CallOption) (*Payment, error)
 	ListPayments(ctx context.Context, in *ListPaymentsRequest, opts ...grpc.CallOption) (*ListPaymentsResponse, error)
+	// Payouts: debit the wallet first (risk-checked like any withdraw), then
+	// ask the PSP to pay out; if the PSP fails, the debit is reversed.
+	// pending -> debited -> completed | pending -> failed |
+	// debited -> reversing -> failed (refunded).
+	CreatePayout(ctx context.Context, in *CreatePayoutRequest, opts ...grpc.CallOption) (*Payout, error)
+	GetPayout(ctx context.Context, in *GetPayoutRequest, opts ...grpc.CallOption) (*Payout, error)
+	ListPayouts(ctx context.Context, in *ListPaymentsRequest, opts ...grpc.CallOption) (*ListPayoutsResponse, error)
 }
 
 type paymentsServiceClient struct {
@@ -76,6 +86,36 @@ func (c *paymentsServiceClient) ListPayments(ctx context.Context, in *ListPaymen
 	return out, nil
 }
 
+func (c *paymentsServiceClient) CreatePayout(ctx context.Context, in *CreatePayoutRequest, opts ...grpc.CallOption) (*Payout, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Payout)
+	err := c.cc.Invoke(ctx, PaymentsService_CreatePayout_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *paymentsServiceClient) GetPayout(ctx context.Context, in *GetPayoutRequest, opts ...grpc.CallOption) (*Payout, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Payout)
+	err := c.cc.Invoke(ctx, PaymentsService_GetPayout_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *paymentsServiceClient) ListPayouts(ctx context.Context, in *ListPaymentsRequest, opts ...grpc.CallOption) (*ListPayoutsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListPayoutsResponse)
+	err := c.cc.Invoke(ctx, PaymentsService_ListPayouts_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PaymentsServiceServer is the server API for PaymentsService service.
 // All implementations must embed UnimplementedPaymentsServiceServer
 // for forward compatibility.
@@ -88,6 +128,13 @@ type PaymentsServiceServer interface {
 	CreateTopUp(context.Context, *CreateTopUpRequest) (*Payment, error)
 	GetPayment(context.Context, *GetPaymentRequest) (*Payment, error)
 	ListPayments(context.Context, *ListPaymentsRequest) (*ListPaymentsResponse, error)
+	// Payouts: debit the wallet first (risk-checked like any withdraw), then
+	// ask the PSP to pay out; if the PSP fails, the debit is reversed.
+	// pending -> debited -> completed | pending -> failed |
+	// debited -> reversing -> failed (refunded).
+	CreatePayout(context.Context, *CreatePayoutRequest) (*Payout, error)
+	GetPayout(context.Context, *GetPayoutRequest) (*Payout, error)
+	ListPayouts(context.Context, *ListPaymentsRequest) (*ListPayoutsResponse, error)
 	mustEmbedUnimplementedPaymentsServiceServer()
 }
 
@@ -106,6 +153,15 @@ func (UnimplementedPaymentsServiceServer) GetPayment(context.Context, *GetPaymen
 }
 func (UnimplementedPaymentsServiceServer) ListPayments(context.Context, *ListPaymentsRequest) (*ListPaymentsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListPayments not implemented")
+}
+func (UnimplementedPaymentsServiceServer) CreatePayout(context.Context, *CreatePayoutRequest) (*Payout, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreatePayout not implemented")
+}
+func (UnimplementedPaymentsServiceServer) GetPayout(context.Context, *GetPayoutRequest) (*Payout, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPayout not implemented")
+}
+func (UnimplementedPaymentsServiceServer) ListPayouts(context.Context, *ListPaymentsRequest) (*ListPayoutsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListPayouts not implemented")
 }
 func (UnimplementedPaymentsServiceServer) mustEmbedUnimplementedPaymentsServiceServer() {}
 func (UnimplementedPaymentsServiceServer) testEmbeddedByValue()                         {}
@@ -182,6 +238,60 @@ func _PaymentsService_ListPayments_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PaymentsService_CreatePayout_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreatePayoutRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaymentsServiceServer).CreatePayout(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PaymentsService_CreatePayout_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaymentsServiceServer).CreatePayout(ctx, req.(*CreatePayoutRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PaymentsService_GetPayout_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPayoutRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaymentsServiceServer).GetPayout(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PaymentsService_GetPayout_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaymentsServiceServer).GetPayout(ctx, req.(*GetPayoutRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PaymentsService_ListPayouts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListPaymentsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaymentsServiceServer).ListPayouts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PaymentsService_ListPayouts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaymentsServiceServer).ListPayouts(ctx, req.(*ListPaymentsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PaymentsService_ServiceDesc is the grpc.ServiceDesc for PaymentsService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -200,6 +310,18 @@ var PaymentsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListPayments",
 			Handler:    _PaymentsService_ListPayments_Handler,
+		},
+		{
+			MethodName: "CreatePayout",
+			Handler:    _PaymentsService_CreatePayout_Handler,
+		},
+		{
+			MethodName: "GetPayout",
+			Handler:    _PaymentsService_GetPayout_Handler,
+		},
+		{
+			MethodName: "ListPayouts",
+			Handler:    _PaymentsService_ListPayouts_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

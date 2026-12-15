@@ -114,6 +114,15 @@ the reconciler retries the idempotent deposit until it lands. `review` =
 the PSP charged a different amount: refund or credit manually, never by
 editing the row's status alone.
 
+**Symptom: payouts stuck in `debited` or `reversing`**
+`debited`: the wallet was charged and the PSP has not confirmed; the
+reconciler asks the PSP and re-sends payouts it never received (idempotent
+by payout id). `reversing`: the PSP failed the payout and the refund to the
+wallet has not landed (wallet-service down); the reconciler retries it.
+Neither needs manual action unless it persists; never refund by hand while
+a payout is `reversing` (the automatic refund would double it - it is
+idempotent only against itself).
+
 **Symptom: `GET /api/v1/admin/audit/verify` returns `ok: false`**
 Treat as a security incident, not a bug: a stored event changed after it was
 written. Records from `broken_at_seq` on cannot be trusted; earlier ones can.

@@ -179,7 +179,11 @@ func (s *Service) Webhook(secret []byte) http.HandlerFunc {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if err := s.applyOutcome(r.Context(), c); err != nil {
+		apply := s.applyOutcome
+		if c.Kind == "payout" {
+			apply = s.applyPayoutOutcome
+		}
+		if err := apply(r.Context(), c); err != nil {
 			s.logger.Error("applying psp outcome failed, psp will retry", zap.String("payment_id", c.Reference), zap.Error(err))
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -225,14 +229,14 @@ func (s *Service) reconcileOnce(ctx context.Context) error {
 			s.logger.Warn("reconcile payment failed", zap.String("payment_id", p.ID), zap.Error(err))
 		}
 	}
-	return nil
+	return s.reconcilePayouts(ctx)
 }
 
 func (s *Service) reconcileOne(ctx context.Context, p Payment) error {
 	if p.Status == "captured" {
 		return s.complete(ctx, p.ID)
 	}
-	c, err := s.psp.Lookup(ctx, p.ID)
+	c, err := s.psp.Lookup(ctx, "charges", p.ID)
 	if errors.Is(err, errNoCharge) {
 		if time.Since(p.CreatedAt) > pspGiveUpAfter {
 			return s.finish(ctx, p.ID, "pending", "failed", "psp_no_charge", events.TypePaymentFailed)
