@@ -99,6 +99,9 @@ func New(ctx context.Context, serviceName string, opts Options) (*Service, error
 	}
 
 	if opts.UsesDB {
+		if err := db.EnsureDatabase(ctx, cfg.MigrateDatabaseURL); err != nil {
+			logger.Warn("could not ensure database exists, assuming it is provisioned", zap.Error(err))
+		}
 		pool, err := db.Connect(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
 		if err != nil {
 			return nil, err
