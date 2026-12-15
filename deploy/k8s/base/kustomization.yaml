@@ -13,6 +13,7 @@ resources:
   - configmap.yaml
   - secret.yaml
   - postgres.yaml
+  - pgbouncer.yaml
   - redis.yaml
   - consul.yaml
   - kafka.yaml
@@ -30,6 +31,7 @@ resources:
   - ingress.yaml
 
 # config/ holds COPIES of deploy/observability/ and deploy/postgres/
+# (except config/prometheus.yml, which is a Kubernetes-specific variant)
 # (docker-compose's canonical source, mounted there directly as bind
 # mounts). They can't just be referenced in place with "../../observability/
 # ..." - kustomize's default LoadRestrictions refuses to read files outside

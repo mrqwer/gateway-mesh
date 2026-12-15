@@ -3,7 +3,7 @@ SERVICES := gateway auth user wallet billing notification analytics
 PROTO_SERVICES := auth user wallet billing notification analytics
 
 .PHONY: build $(addprefix run-,$(SERVICES)) proto test test-unit test-e2e lint \
-	docker-up docker-up-highload docker-down docker-build docker-logs clean load-test load-test-highload chaos tools
+	docker-up docker-up-highload docker-down docker-build docker-logs clean load-test load-test-highload chaos k8s-validate tools
 
 # ---- Build ----
 build:
@@ -64,6 +64,12 @@ load-test-highload:
 # keeps serving (run alongside load-test-highload in another terminal).
 chaos:
 	bash scripts/chaos_test.sh
+
+# ---- Kubernetes manifests: render every overlay and schema-check it (no cluster needed) ----
+KUSTOMIZE := docker run --rm -v $(CURDIR)/deploy/k8s:/k8s registry.k8s.io/kustomize/kustomize:v5.4.3
+KUBECONFORM := docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7 -summary -strict -
+k8s-validate:
+	@for o in dev prod; do echo "  -> overlays/$$o"; $(KUSTOMIZE) build /k8s/overlays/$$o | $(KUBECONFORM) || exit 1; done
 
 # ---- Lint ----
 lint:

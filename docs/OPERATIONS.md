@@ -290,9 +290,5 @@ sum, and ledger rows written during the run == events processed by analytics
 - [ ] Move `RATE_LIMIT_RPS`/`RATE_LIMIT_BURST` from IP-keyed to user-keyed for
       authenticated routes if CGNAT/corporate-proxy false positives become a real
       problem (see §4 above).
-- [ ] Port the compose-only highload changes to `deploy/k8s`: a PgBouncer
-      Deployment (point `DATABASE_URL` at it, `MIGRATE_DATABASE_URL` at Postgres)
-      and `kubernetes_sd_configs` (with RBAC) in its Prometheus config - the
-      static `*-service:port` targets there scrape one random pod per Service.
 - [ ] Wire `deploy/observability/alert_rules.yml` into a real Alertmanager +
       on-call rotation before this is anyone's actual production system.

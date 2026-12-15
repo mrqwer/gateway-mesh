@@ -1,0 +1,72 @@
+# Connection pooler between every app pod and Postgres (same role and
+# reasoning as in docker-compose.yml: app replicas scale out, Postgres
+# connections must not). Apps reach it as `pgbouncer:5432` via DATABASE_URL;
+# migrations bypass it via MIGRATE_DATABASE_URL (session-level advisory lock).
+#
+# 2 replicas for availability. Each replica keeps its own server pool, so
+# Postgres sees up to replicas x DEFAULT_POOL_SIZE connections per database:
+# keep that under postgres max_connections (see postgres.yaml).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pgbouncer
+  namespace: gateway-mesh
+  labels:
+    app.kubernetes.io/name: pgbouncer
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pgbouncer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pgbouncer
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 70}
+      containers:
+        - name: pgbouncer
+          image: edoburu/pgbouncer:v1.24.1-p1
+          ports:
+            - {containerPort: 5432, name: postgres}
+          env:
+            - {name: DB_HOST, value: postgres}
+            - {name: DB_USER, value: postgres}
+            - name: DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: app-secrets, key: POSTGRES_PASSWORD}}
+            - {name: AUTH_TYPE, value: scram-sha-256}
+            - {name: POOL_MODE, value: transaction}
+            - {name: MAX_CLIENT_CONN, value: "5000"}
+            - {name: DEFAULT_POOL_SIZE, value: "40"}
+            - {name: MAX_PREPARED_STATEMENTS, value: "500"}
+          readinessProbe:
+            tcpSocket: {port: 5432}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: 5432}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 32Mi}
+            limits: {cpu: 1, memory: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pgbouncer
+  namespace: gateway-mesh
+spec:
+  selector:
+    app.kubernetes.io/name: pgbouncer
+  ports:
+    - {name: postgres, port: 5432, targetPort: 5432}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: pgbouncer
+  namespace: gateway-mesh
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: pgbouncer}

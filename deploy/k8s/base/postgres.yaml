@@ -28,6 +28,10 @@ spec:
       containers:
         - name: postgres
           image: postgres:15
+          # Same reasoning as docker-compose.yml: only PgBouncer pods (2 x
+          # DEFAULT_POOL_SIZE per DB) and migrations connect here. Revisit
+          # wal_sync_method with pg_test_fsync on the real volume.
+          args: ["-c", "max_connections=450", "-c", "shared_buffers=512MB", "-c", "max_wal_size=2GB"]
           ports:
             - containerPort: 5432
           env:
