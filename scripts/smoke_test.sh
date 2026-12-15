@@ -93,6 +93,30 @@ assert_eq "invoice paid" "paid" "$(echo "$PAID" | jget "['status']")"
 BALANCE_AFTER=$(curl -s "$BASE_URL/api/v1/wallets/$WALLET_ID" -H "$AUTH" | jget "['balance_cents']")
 assert_eq "wallet debited by invoice amount" "3800" "$BALANCE_AFTER"
 
+echo "--- risk: fraud checks on outgoing money ---"
+ADMIN_TOKEN="${ADMIN_TOKEN:-dev-admin-token}"
+wd() { # wd KEY AMOUNT -> http code
+  curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE_URL/api/v1/wallets/$WALLET_ID/withdraw" -H "$AUTH" \
+    -H 'Content-Type: application/json' -H "Idempotency-Key: $1" -d "{\"amount_cents\":$2}"
+}
+curl -s -o /dev/null -X POST "$BASE_URL/api/v1/wallets/$WALLET_ID/deposit" -H "$AUTH" -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: smoke-dep-big" -d '{"amount_cents":2000000}'
+assert_eq "withdraw above single-payment limit declined" "403" "$(wd smoke-wd-big 1500000)"
+assert_eq "retried declined withdraw gets the same answer" "403" "$(wd smoke-wd-big 1500000)"
+DECISIONS=$(curl -s "$BASE_URL/api/v1/risk/decisions" -H "$AUTH")
+assert_eq "one decision recorded despite the retry" "1" "$(echo "$DECISIONS" | jcount "['decisions']")"
+assert_eq "decision reason" "amount_limit" "$(echo "$DECISIONS" | jget "['decisions'][0]['reason']")"
+assert_eq "normal withdraw still allowed" "200" "$(wd smoke-wd-small 100)"
+
+assert_eq "admin route without token rejected" "403" "$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE_URL/api/v1/admin/risk/blocks" \
+  -H 'Content-Type: application/json' -d "{\"user_id\":\"$USER_ID\",\"reason\":\"smoke\"}")"
+assert_eq "admin blocks user" "200" "$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE_URL/api/v1/admin/risk/blocks" \
+  -H "X-Admin-Token: $ADMIN_TOKEN" -H 'Content-Type: application/json' -d "{\"user_id\":\"$USER_ID\",\"reason\":\"smoke test\"}")"
+assert_eq "blocked user cannot withdraw" "403" "$(wd smoke-wd-blocked 100)"
+assert_eq "admin unblocks user" "200" "$(curl -s -o /dev/null -w "%{http_code}" -X DELETE "$BASE_URL/api/v1/admin/risk/blocks/$USER_ID" \
+  -H "X-Admin-Token: $ADMIN_TOKEN")"
+assert_eq "unblocked user can withdraw again" "200" "$(wd smoke-wd-unblocked 100)"
+
 echo "--- async: notifications + analytics (Kafka fan-out) ---"
 sleep 2
 NOTIFS=$(curl -s "$BASE_URL/api/v1/notifications" -H "$AUTH")
@@ -100,6 +124,7 @@ NOTIF_COUNT=$(echo "$NOTIFS" | jcount "['notifications']")
 if [ "$NOTIF_COUNT" -ge 1 ]; then pass "notifications populated via Kafka consumer"; else fail "notifications populated via Kafka consumer"; fi
 FOREIGN=$(echo "$NOTIFS" | python3 -c "import json,sys; print(sum(n['user_id'] != '$USER_ID' for n in json.load(sys.stdin)['notifications']))")
 assert_eq "notifications contain only the caller's own" "0" "$FOREIGN"
+if echo "$NOTIFS" | grep -q "declined"; then pass "risk denial notified via outbox -> Kafka"; else fail "risk denial notified via outbox -> Kafka"; fi
 
 REPORTS_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/v1/analytics/reports" -H "$AUTH")
 assert_eq "analytics reports endpoint returns 200" "200" "$REPORTS_CODE"

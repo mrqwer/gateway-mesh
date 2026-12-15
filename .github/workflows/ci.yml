@@ -26,6 +26,12 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    # Real Redis for tests of Lua scripts (risk limits); they skip without it.
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -51,7 +57,7 @@ jobs:
     needs: [test]
     strategy:
       matrix:
-        service: [gateway, auth, user, wallet, billing, notification, analytics]
+        service: [gateway, auth, user, wallet, billing, notification, analytics, risk]
     steps:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.service }} image
@@ -70,7 +76,7 @@ jobs:
     needs: [docker-build]
     strategy:
       matrix:
-        service: [gateway, auth, user, wallet, billing, notification, analytics]
+        service: [gateway, auth, user, wallet, billing, notification, analytics, risk]
     steps:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.service }} image

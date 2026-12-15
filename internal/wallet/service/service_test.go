@@ -6,6 +6,11 @@ import (
 	"testing"
 
 	"go.uber.org/zap"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	riskpb "github.com/mrqwer/gateway-mesh/proto/risk"
 )
 
 // TestWalletService_RejectsNonPositiveAmount guards the one piece of wallet
@@ -28,5 +33,39 @@ func TestWalletService_RejectsNonPositiveAmount(t *testing.T) {
 		if _, err := svc.Transfer(ctx, "wallet-1", "wallet-2", amount, ""); !errors.Is(err, ErrInvalidAmount) {
 			t.Errorf("Transfer(%d) error = %v, want ErrInvalidAmount", amount, err)
 		}
+	}
+}
+
+type fakeRisk struct {
+	riskpb.RiskServiceClient // only Assess is used
+	resp                     *riskpb.AssessResponse
+	err                      error
+}
+
+func (f fakeRisk) Assess(context.Context, *riskpb.AssessRequest, ...grpc.CallOption) (*riskpb.AssessResponse, error) {
+	return f.resp, f.err
+}
+
+func TestCheckRisk_DecisionAndFailPolicy(t *testing.T) {
+	down := status.Error(codes.Unavailable, "risk-service down")
+	cases := []struct {
+		name   string
+		risk   fakeRisk
+		amount int64
+		want   error
+	}{
+		{"allowed", fakeRisk{resp: &riskpb.AssessResponse{Allowed: true}}, 5_000_000, nil},
+		{"denied", fakeRisk{resp: &riskpb.AssessResponse{Allowed: false, Reason: "velocity"}}, 100, ErrRiskDenied},
+		{"down, small amount fails open", fakeRisk{err: down}, 10_000, nil},
+		{"down, large amount fails closed", fakeRisk{err: down}, 10_001, ErrRiskUnavailable},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &WalletService{risk: RiskPolicy{Client: tc.risk, FailOpenMaxCents: 10_000}, logger: zap.NewNop()}
+			err := svc.checkRisk(context.Background(), "u1", "w1", "withdraw", tc.amount, "k1")
+			if !errors.Is(err, tc.want) || (tc.want == nil && err != nil) {
+				t.Fatalf("checkRisk() = %v, want %v", err, tc.want)
+			}
+		})
 	}
 }

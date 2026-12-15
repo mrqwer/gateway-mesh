@@ -28,6 +28,7 @@ resources:
   - billing.yaml
   - notification.yaml
   - analytics.yaml
+  - risk.yaml
   - ingress.yaml
 
 # config/ holds COPIES of deploy/observability/ and deploy/postgres/

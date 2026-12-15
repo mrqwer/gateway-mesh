@@ -126,6 +126,10 @@ func (h *WalletHandler) mapError(err error) error {
 		return status.Error(codes.FailedPrecondition, "insufficient funds")
 	case errors.Is(err, service.ErrInvalidAmount):
 		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, service.ErrRiskDenied):
+		return status.Error(codes.PermissionDenied, err.Error())
+	case errors.Is(err, service.ErrRiskUnavailable):
+		return status.Error(codes.Unavailable, "risk check unavailable, try again shortly")
 	default:
 		h.logger.Error("unmapped error, returning Internal", zap.Error(err))
 		return status.Error(codes.Internal, "internal error")

@@ -26,6 +26,7 @@ var defaultPorts = map[string][2]string{
 	"billing-service":      {"50054", "8004"},
 	"notification-service": {"50055", "8005"},
 	"analytics-service":    {"50056", "8006"},
+	"risk-service":         {"50057", "8007"},
 }
 
 type Config struct {
@@ -54,6 +55,7 @@ type Config struct {
 	JWTRefreshTTL  time.Duration
 	AllowedOrigins []string
 	TrustedProxies []string // CIDRs/IPs allowed to set X-Forwarded-For; empty = trust nobody
+	AdminToken     string   // X-Admin-Token for /api/v1/admin; empty disables admin routes
 	RateLimitRPS   int
 	RateLimitBurst int
 
@@ -96,6 +98,7 @@ func Load(serviceName string) *Config {
 		JWTRefreshTTL:  getDuration("JWT_REFRESH_TTL_HOURS", 168*time.Hour, time.Hour),
 		AllowedOrigins: splitCSV(getString("ALLOWED_ORIGINS", "*")),
 		TrustedProxies: trustedProxies(),
+		AdminToken:     getString("ADMIN_API_TOKEN", ""),
 		RateLimitRPS:   getInt("RATE_LIMIT_RPS", 100),
 		RateLimitBurst: getInt("RATE_LIMIT_BURST", 50),
 
@@ -108,6 +111,10 @@ func Load(serviceName string) *Config {
 
 // GRPCAddr returns the bindable ":<port>" address for the gRPC listener.
 func (c *Config) GRPCAddr() string { return ":" + c.GRPCPort }
+
+// Int reads a service-specific integer setting (one that only one service
+// uses and so does not deserve a Config field) with a fallback.
+func (c *Config) Int(key string, fallback int) int { return getInt(key, fallback) }
 
 // HTTPAddr returns the bindable ":<port>" address for the health/metrics listener.
 func (c *Config) HTTPAddr() string { return ":" + c.HTTPPort }
