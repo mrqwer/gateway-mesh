@@ -221,6 +221,7 @@ services:
       risk-service: {condition: service_started}
       audit-service: {condition: service_started}
       payments-service: {condition: service_started}
+      fx-service: {condition: service_started}
     healthcheck:
       <<: *healthcheck-defaults
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
@@ -345,6 +346,21 @@ services:
       # break things between the request and the webhook
       - PSP_MIN_DELAY_MS=1000
       - PSP_MAX_DELAY_MS=2000
+
+  # Currency conversion between a user's wallets: rates, quotes with TTL.
+  fx-service:
+    <<: *service-env
+    build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: fx}}
+    deploy: {replicas: "${FX_REPLICAS:-2}"}
+    environment:
+      - DATABASE_URL=postgres://postgres:password@pgbouncer:5432/fx_db?sslmode=disable
+      - MIGRATE_DATABASE_URL=postgres://postgres:password@postgres:5432/fx_db?sslmode=disable
+      - FX_RATES=${FX_RATES:-EUR=0.92,GBP=0.79,KZT=470,RUB=92}
+      - FX_SPREAD_BPS=${FX_SPREAD_BPS:-50}
+      - FX_QUOTE_TTL_SECONDS=${FX_QUOTE_TTL_SECONDS:-30}
+    depends_on:
+      <<: *db-kafka-deps
+      wallet-service: {condition: service_started}
 
 volumes:
   postgres_data:

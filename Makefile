@@ -1,6 +1,6 @@
 MODULE := github.com/mrqwer/gateway-mesh
-SERVICES := gateway auth user wallet billing notification analytics risk audit payments psp-sim
-PROTO_SERVICES := auth user wallet billing notification analytics risk audit payments
+SERVICES := gateway auth user wallet billing notification analytics risk audit payments psp-sim fx
+PROTO_SERVICES := auth user wallet billing notification analytics risk audit payments fx
 
 .PHONY: build $(addprefix run-,$(SERVICES)) proto test test-unit test-e2e lint \
 	docker-up docker-up-highload docker-down docker-build docker-logs clean load-test load-test-highload chaos k8s-validate tools

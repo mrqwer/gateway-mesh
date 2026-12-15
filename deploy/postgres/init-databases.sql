@@ -12,3 +12,4 @@ CREATE DATABASE analytics_db;
 CREATE DATABASE risk_db;
 CREATE DATABASE audit_db;
 CREATE DATABASE payments_db;
+CREATE DATABASE fx_db;

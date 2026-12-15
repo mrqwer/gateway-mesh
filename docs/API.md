@@ -229,6 +229,33 @@ settled by the reconciler), anything else succeeds.
 The caller's payment / last 50 payments. Poll the first until `status`
 is final; a notification is also sent.
 
+## FX (multi-currency wallets)
+
+A user may hold one wallet per currency. Transfers only work between
+wallets of the same currency (`409` otherwise); converting goes through a
+quote, which fixes the rate and both amounts for `FX_QUOTE_TTL_SECONDS`
+(30 s). Rates are units per USD (`FX_RATES`), our margin is `FX_SPREAD_BPS`
+(0.5%) taken from the amount received, rounded down.
+
+### `GET /api/v1/fx/rates`
+`{ "base": "USD", "per_usd": { "EUR": "0.920000", "KZT": "470.000000", ... }, "spread_bps": 50 }`
+
+### `POST /api/v1/fx/quotes`
+```json
+{ "from_currency": "USD", "to_currency": "KZT", "amount_cents": 1000 }
+// 201
+{ "id": "...", "amount_out_cents": 1000, "amount_in_cents": 467650,
+  "rate": "467.650000", "expires_at": "...", "status": "open" }
+```
+
+### `POST /api/v1/fx/quotes/{id}/execute`
+`{ "from_wallet_id": "...", "to_wallet_id": "..." }` - both the caller's,
+in the quote's currencies. Moves the money in one transaction and returns
+`{ "quote": {...,"status":"executed"}, "transaction_id": "..." }`. Executing
+again with the same wallets returns the same transaction; with other
+wallets, or after expiry, `409`. A failed attempt (insufficient funds)
+releases the quote for a retry while it is still valid.
+
 ## Payouts (wallet → card)
 
 `POST /api/v1/payouts` debits the wallet first (risk-checked like every

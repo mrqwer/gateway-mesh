@@ -165,7 +165,7 @@ B1=$(balance)
 echo "--- invariants ---"
 MISMATCH=$(psql_q wallet_db "
   SELECT count(*) FROM wallets w
-  LEFT JOIN (SELECT wallet_id, sum(CASE WHEN type IN ('deposit','transfer_in') THEN amount_cents ELSE -amount_cents END) s
+  LEFT JOIN (SELECT wallet_id, sum(CASE WHEN type IN ('deposit','transfer_in','exchange_in') THEN amount_cents ELSE -amount_cents END) s
              FROM wallet_transactions GROUP BY wallet_id) l ON l.wallet_id = w.id
   WHERE w.balance_cents <> coalesce(l.s, 0)")
 [ "$MISMATCH" = "0" ] && pass "money: every balance equals its ledger sum" || fail "money: $MISMATCH wallets disagree with their ledger"

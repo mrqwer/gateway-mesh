@@ -29,6 +29,7 @@ var defaultPorts = map[string][2]string{
 	"risk-service":         {"50057", "8007"},
 	"audit-service":        {"50058", "8008"},
 	"payments-service":     {"50059", "8009"},
+	"fx-service":           {"50060", "8010"},
 }
 
 type Config struct {

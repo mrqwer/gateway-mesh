@@ -78,3 +78,10 @@ scrape_configs:
         type: A
         port: 8009
         refresh_interval: 5s
+
+  - job_name: fx-service
+    dns_sd_configs:
+      - names: ["fx-service"]
+        type: A
+        port: 8010
+        refresh_interval: 5s
