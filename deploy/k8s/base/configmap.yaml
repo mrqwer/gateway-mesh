@@ -1,9 +1,8 @@
 # Shared, non-secret config every app service reads (pkg/svcconfig.Load).
-# SERVICE_HOST/GRPC_PORT/HTTP_PORT are deliberately NOT set here - they
-# default correctly as long as each Service's name matches the Consul
-# service name it self-registers as ("wallet-service", etc, see each
-# service's own Deployment) and its container port matches
-# pkg/svcconfig's defaultPorts map. One fewer thing to keep in sync.
+# SERVICE_HOST/GRPC_PORT/HTTP_PORT are deliberately NOT set here. Each pod
+# registers in Consul under its own pod IP (pkg/svcconfig.ownIP), so gRPC
+# clients round-robin across every replica instead of pinning one HTTP/2
+# connection to a ClusterIP; ports come from pkg/svcconfig's defaultPorts.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -18,6 +17,8 @@ data:
   REDIS_ADDR: "redis:6379"
   OTEL_EXPORTER_OTLP_ENDPOINT: "jaeger:4317"
   ALLOWED_ORIGINS: "*"
+  # Pod/ingress-controller CIDRs: only the ingress may set X-Forwarded-For.
+  TRUSTED_PROXIES: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
   RATE_LIMIT_RPS: "100"
   RATE_LIMIT_BURST: "50"
   JWT_ACCESS_TTL_MIN: "15"
