@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
@@ -31,7 +32,15 @@ func NewGateway(ctx context.Context, cfg *svcconfig.Config, logger *zap.Logger, 
 		return nil, err
 	}
 
-	redisClient := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr})
+	redisClient := redis.NewClient(&redis.Options{
+		Addr: cfg.RedisAddr,
+		// Honour the limiter's per-call context deadline; go-redis's own
+		// defaults (5s dial, 3s read, 3 retries) would let a dead Redis
+		// stall every request for seconds.
+		ContextTimeoutEnabled: true,
+		DialTimeout:           200 * time.Millisecond,
+		MaxRetries:            -1,
+	})
 	limiter := ratelimit.NewLimiter(redisClient, cfg.RateLimitRPS, cfg.RateLimitBurst)
 
 	router := setupRouter(clients, logger, metrics, cfg, limiter)
