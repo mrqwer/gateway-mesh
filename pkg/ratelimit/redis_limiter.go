@@ -14,11 +14,19 @@ package ratelimit
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/sony/gobreaker/v2"
+
+	"github.com/mrqwer/gateway-mesh/pkg/resilience"
 )
+
+// checkBudget caps what the limiter may add to any request. It guards the
+// API, it is not part of it: a slow or dead Redis must cost at most this.
+const checkBudget = 50 * time.Millisecond
 
 //go:embed token_bucket.lua
 var tokenBucketScript string
@@ -35,6 +43,10 @@ type Limiter struct {
 	rps       float64
 	burstSize int
 	script    *redis.Script
+	// Once Redis is known to be down, stop paying checkBudget on every
+	// request: the open breaker fails open instantly and re-probes Redis
+	// after its cooldown.
+	breaker *gobreaker.CircuitBreaker[any]
 }
 
 func NewLimiter(client *redis.Client, rps, burstSize int) *Limiter {
@@ -43,21 +55,26 @@ func NewLimiter(client *redis.Client, rps, burstSize int) *Limiter {
 		rps:       float64(rps),
 		burstSize: burstSize,
 		script:    redis.NewScript(tokenBucketScript),
+		breaker:   resilience.NewBreaker("redis-ratelimit"),
 	}
 }
 
 // Allow reports whether the request identified by key may proceed. On any
 // Redis error it fails open (allows the request) and returns the error for
-// logging - an observability outage must not turn into a full traffic
-// outage.
+// logging - an outage of the limiter must not turn into a full traffic
+// outage. While the breaker is open it allows silently and immediately.
 func (l *Limiter) Allow(ctx context.Context, key string) (bool, error) {
-	now := float64(time.Now().UnixMilli()) / 1000.0
-	result, err := l.script.Run(ctx, l.client,
-		[]string{"ratelimit:" + key},
-		l.burstSize, l.rps, now,
-	).Int()
+	res, err := l.breaker.Execute(func() (any, error) {
+		ctx, cancel := context.WithTimeout(ctx, checkBudget)
+		defer cancel()
+		now := float64(time.Now().UnixMilli()) / 1000.0
+		return l.script.Run(ctx, l.client, []string{"ratelimit:" + key}, l.burstSize, l.rps, now).Int()
+	})
+	if errors.Is(err, gobreaker.ErrOpenState) || errors.Is(err, gobreaker.ErrTooManyRequests) {
+		return true, nil
+	}
 	if err != nil {
 		return true, fmt.Errorf("rate limit check: %w", err)
 	}
-	return result == 1, nil
+	return res.(int) == 1, nil
 }
