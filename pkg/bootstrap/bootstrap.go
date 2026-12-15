@@ -47,6 +47,9 @@ type Service struct {
 	Registry *registry.ConsulRegistry
 
 	GRPCServer *grpc.Server
+	// HTTP serves /health and /metrics; services may add routes (webhooks)
+	// before Start.
+	HTTP *http.ServeMux
 
 	grpcListener   net.Listener
 	healthServer   *http.Server
@@ -134,6 +137,7 @@ func New(ctx context.Context, serviceName string, opts Options) (*Service, error
 		}),
 	)
 
+	svc.HTTP = http.NewServeMux()
 	return svc, nil
 }
 
@@ -153,7 +157,7 @@ func (s *Service) Start() error {
 	}
 	s.Logger.Info("registered with consul", zap.String("service", s.Name), zap.String("id", s.serviceID))
 
-	mux := http.NewServeMux()
+	mux := s.HTTP
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"OK","service":"` + s.Name + `"}`))

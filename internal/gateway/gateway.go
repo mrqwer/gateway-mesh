@@ -122,6 +122,10 @@ func setupRouter(clients *handlers.ServiceClients, logger *zap.Logger, metrics *
 			reports.GET("/:id", handlers.GetReport(clients))
 
 			protected.GET("/risk/decisions", handlers.ListMyRiskDecisions(clients))
+
+			protected.POST("/payments/topups", handlers.CreateTopUp(clients))
+			protected.GET("/payments", handlers.ListPayments(clients))
+			protected.GET("/payments/:id", handlers.GetPayment(clients))
 		}
 
 		admin := api.Group("/admin")

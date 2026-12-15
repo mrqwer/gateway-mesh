@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package payments;
+option go_package = "github.com/mrqwer/gateway-mesh/proto/payments";
+
+// PaymentsService tops wallets up from cards through an external PSP.
+// A top-up is pending -> captured (PSP took the money) -> completed (wallet
+// credited), or pending -> failed. The PSP reports outcomes by signed
+// webhook; a reconciler polls it for anything a webhook did not settle.
+service PaymentsService {
+  rpc CreateTopUp(CreateTopUpRequest) returns (Payment);
+  rpc GetPayment(GetPaymentRequest) returns (Payment);
+  rpc ListPayments(ListPaymentsRequest) returns (ListPaymentsResponse);
+}
+
+message CreateTopUpRequest {
+  string user_id = 1;
+  string wallet_id = 2;
+  int64 amount_cents = 3;
+  string currency = 4;
+  string card_token = 5;
+  string idempotency_key = 6;
+}
+
+message Payment {
+  string id = 1;
+  string user_id = 2;
+  string wallet_id = 3;
+  int64 amount_cents = 4;
+  string currency = 5;
+  string status = 6; // pending | captured | completed | failed | review
+  string failure_reason = 7;
+  string psp_charge_id = 8;
+  string created_at = 9;
+}
+
+message GetPaymentRequest { string id = 1; }
+
+message ListPaymentsRequest {
+  string user_id = 1;
+  int32 limit = 2;
+}
+
+message ListPaymentsResponse { repeated Payment payments = 1; }

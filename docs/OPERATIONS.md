@@ -104,6 +104,16 @@ paging destination in a demo) — see `docs/ARCHITECTURE.md` §11 for the wiring
    stuck consumer instead shows as elevated *end-to-end* latency for that async
    effect while the gRPC path itself stays fast).
 
+**Symptom: top-ups stuck in `pending` / `captured`, or in `review`**
+`pending` older than `PAYMENTS_RECONCILE_AFTER_SECONDS` means no webhook
+arrived; the reconciler asks the PSP every 5 s (check payments-service logs
+for "reconcile", and that the PSP is reachable). After 5 minutes with no
+charge at the PSP the payment is failed (`psp_no_charge`). `captured` means
+the card was charged but the wallet credit failed (wallet-service down):
+the reconciler retries the idempotent deposit until it lands. `review` =
+the PSP charged a different amount: refund or credit manually, never by
+editing the row's status alone.
+
 **Symptom: `GET /api/v1/admin/audit/verify` returns `ok: false`**
 Treat as a security incident, not a bug: a stored event changed after it was
 written. Records from `broken_at_seq` on cannot be trusted; earlier ones can.
@@ -277,6 +287,7 @@ and Postgres wait events:
 | 7 | 3000 rps + `commit_delay` | p50 deposit 16 → 200 ms | **hypothesis rejected**, reverted. `pg_test_fsync`: this disk does ~72 fdatasync/s (13.8 ms each) |
 | 8 | 3000 rps, `wal_sync_method=open_datasync` (202/s measured), pool 80 | **0 errors, p95 238 ms, p99 618 ms**; ~1.5% iterations dropped | remaining ceiling = fsync latency of a consumer disk + k6 sharing the CPU |
 | 9 | analytics_db refused connections for 15 s while deposits kept flowing | **150 of 150 events lost** to analytics | the consumer "skipped without committing" failed events, but kafka-go's reader had already moved past them, so the next successful commit skipped them for good → retry in place with backoff, `Permanent` errors to `domain-events.dlq`; re-run: 0 lost, now a chaos fault |
+| 10 | audit-service stopped under 400 rps, restarted with a 10.8k-event backlog | money-path deposit p95 7 ms during catch-up, same as without audit; catch-up ~350 events/s | hypothesis "per-event fsync of the audit chain starves wallet writes on the shared disk" **rejected**. One chaos run showed probe throughput falling ~3x during the analytics-DB fault (100% success); not reproduced in isolation, open |
 
 Chaos (`make chaos`, final config): SIGKILL of a wallet or user replica, graceful
 stop of a gateway, Redis down, Kafka down 30 s — **100% of probe requests

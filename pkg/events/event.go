@@ -21,6 +21,8 @@ const (
 	TypeInvoicePaid          = "billing.invoice_paid"
 	TypeInvoicePaymentFailed = "billing.invoice_payment_failed"
 	TypeRiskDenied           = "risk.transaction_denied"
+	TypePaymentCompleted     = "payment.completed"
+	TypePaymentFailed        = "payment.failed"
 )
 
 // Envelope is the on-the-wire JSON shape for every event on the bus.
@@ -89,4 +91,14 @@ type RiskDeniedPayload struct {
 	Operation   string `json:"operation"`
 	AmountCents int64  `json:"amount_cents"`
 	Reason      string `json:"reason"`
+}
+
+// PaymentPayload is the Data of payment.completed and payment.failed.
+type PaymentPayload struct {
+	PaymentID     string `json:"payment_id"`
+	UserID        string `json:"user_id"`
+	WalletID      string `json:"wallet_id"`
+	AmountCents   int64  `json:"amount_cents"`
+	Currency      string `json:"currency"`
+	FailureReason string `json:"failure_reason,omitempty"`
 }

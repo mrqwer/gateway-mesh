@@ -68,6 +68,17 @@ func (s *NotificationService) HandleEvent(ctx context.Context, env events.Envelo
 			fmt.Sprintf("We declined a %s of %.2f for your security (%s). Contact support if this was you.",
 				p.Operation, float64(p.AmountCents)/100, riskReasonText(p.Reason)), env.ID)
 
+	case events.TypePaymentCompleted, events.TypePaymentFailed:
+		var p events.PaymentPayload
+		if err := json.Unmarshal(env.Data, &p); err != nil {
+			return eventbus.Permanent(fmt.Errorf("decode %s payload: %w", env.Type, err))
+		}
+		msg := fmt.Sprintf("Top-up of %.2f %s credited to your wallet.", float64(p.AmountCents)/100, p.Currency)
+		if env.Type == events.TypePaymentFailed {
+			msg = fmt.Sprintf("Top-up of %.2f %s failed (%s). You were not charged.", float64(p.AmountCents)/100, p.Currency, p.FailureReason)
+		}
+		return s.notify(ctx, p.UserID, "email", msg, env.ID)
+
 	default:
 		return nil // not interesting to this consumer
 	}
