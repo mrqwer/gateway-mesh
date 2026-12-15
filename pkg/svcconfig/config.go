@@ -27,6 +27,7 @@ var defaultPorts = map[string][2]string{
 	"notification-service": {"50055", "8005"},
 	"analytics-service":    {"50056", "8006"},
 	"risk-service":         {"50057", "8007"},
+	"audit-service":        {"50058", "8008"},
 }
 
 type Config struct {

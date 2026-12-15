@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package audit;
+option go_package = "github.com/mrqwer/gateway-mesh/proto/audit";
+
+// AuditService keeps every domain event in an append-only, hash-chained
+// log: each record's hash covers the previous record's hash, so editing,
+// deleting or reordering any stored event breaks verification from that
+// point on.
+service AuditService {
+  rpc Verify(VerifyRequest) returns (VerifyResponse);
+  rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
+}
+
+message VerifyRequest {}
+
+message VerifyResponse {
+  bool ok = 1;
+  int64 checked = 2;
+  // First record whose hash does not match (0 when ok).
+  int64 broken_at_seq = 3;
+  // Record these outside the database (ticket, signed log): a full rewrite
+  // of the chain by someone with database access changes the head.
+  int64 head_seq = 4;
+  string head_hash = 5;
+}
+
+message ListEventsRequest {
+  string aggregate_id = 1; // required
+  int32 limit = 2;         // default 50, max 200
+}
+
+message AuditEvent {
+  int64 seq = 1;
+  string record = 2; // the event envelope exactly as hashed (JSON)
+  string hash = 3;
+}
+
+message ListEventsResponse {
+  repeated AuditEvent events = 1;
+}

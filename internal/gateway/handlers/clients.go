@@ -10,6 +10,7 @@ import (
 	"github.com/mrqwer/gateway-mesh/pkg/resilience"
 	"github.com/mrqwer/gateway-mesh/pkg/svcconfig"
 	"github.com/mrqwer/gateway-mesh/proto/analytics"
+	"github.com/mrqwer/gateway-mesh/proto/audit"
 	"github.com/mrqwer/gateway-mesh/proto/auth"
 	"github.com/mrqwer/gateway-mesh/proto/billing"
 	"github.com/mrqwer/gateway-mesh/proto/notification"
@@ -29,6 +30,7 @@ type ServiceClients struct {
 	Notification notification.NotificationServiceClient
 	Analytics    analytics.AnalyticsServiceClient
 	Risk         risk.RiskServiceClient
+	Audit        audit.AuditServiceClient
 
 	connections []*grpc.ClientConn
 	logger      *zap.Logger
@@ -91,6 +93,12 @@ func NewServiceClients(ctx context.Context, consul *registry.ConsulRegistry, log
 		return nil, err
 	}
 	clients.Risk = risk.NewRiskServiceClient(riskConn)
+
+	auditConn, err := dial("audit")
+	if err != nil {
+		return nil, err
+	}
+	clients.Audit = audit.NewAuditServiceClient(auditConn)
 
 	logger.Info("connected to all downstream services")
 	return clients, nil

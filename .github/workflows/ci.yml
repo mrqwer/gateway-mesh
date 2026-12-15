@@ -32,6 +32,12 @@ jobs:
         image: redis:7-alpine
         ports: ["6379:6379"]
         options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 10
+      # Real Postgres for the audit chain test (it needs a superuser).
+      postgres:
+        image: postgres:15
+        env: {POSTGRES_PASSWORD: password}
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 2s --health-retries 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -43,6 +49,8 @@ jobs:
       - name: go build (all services)
         run: go build ./...
       - name: go test -race
+        env:
+          TEST_POSTGRES_URL: postgres://postgres:password@localhost:5432
         run: go test ./... -race -count=1 -v
 
   k8s-validate:
@@ -57,7 +65,7 @@ jobs:
     needs: [test]
     strategy:
       matrix:
-        service: [gateway, auth, user, wallet, billing, notification, analytics, risk]
+        service: [gateway, auth, user, wallet, billing, notification, analytics, risk, audit]
     steps:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.service }} image
@@ -76,7 +84,7 @@ jobs:
     needs: [docker-build]
     strategy:
       matrix:
-        service: [gateway, auth, user, wallet, billing, notification, analytics, risk]
+        service: [gateway, auth, user, wallet, billing, notification, analytics, risk, audit]
     steps:
       - uses: actions/checkout@v4
       - name: Build ${{ matrix.service }} image

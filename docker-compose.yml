@@ -219,6 +219,7 @@ services:
       notification-service: {condition: service_started}
       analytics-service: {condition: service_started}
       risk-service: {condition: service_started}
+      audit-service: {condition: service_started}
     healthcheck:
       <<: *healthcheck-defaults
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
@@ -303,6 +304,16 @@ services:
     depends_on:
       <<: *db-kafka-deps
       redis: {condition: service_healthy}
+
+  # Hash-chained, append-only log of every domain event (own consumer group).
+  audit-service:
+    <<: *service-env
+    build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: audit}}
+    deploy: {replicas: "${AUDIT_REPLICAS:-2}"}
+    environment:
+      - DATABASE_URL=postgres://postgres:password@pgbouncer:5432/audit_db?sslmode=disable
+      - MIGRATE_DATABASE_URL=postgres://postgres:password@postgres:5432/audit_db?sslmode=disable
+    depends_on: *db-kafka-deps
 
 volumes:
   postgres_data:
