@@ -58,7 +58,7 @@ Then read, in this order:
 | `analytics` | Kafka consumer → daily aggregate metrics | gRPC (read) + Kafka | `analytics_db` |
 | `risk` | Fraud checks on every outgoing payment: amount, velocity and daily limits, blocklist | gRPC | `risk_db` + Redis counters |
 | `audit` | Kafka consumer → append-only, hash-chained log of every event, with tamper verification | gRPC (admin) + Kafka | `audit_db` |
-| `payments` | Card top-ups via an external PSP: signed webhooks, saga to the wallet deposit, reconciliation | gRPC + HTTP webhook | `payments_db` |
+| `payments` | Card top-ups and payouts via an external PSP: signed webhooks, sagas with compensation (failed payouts refunded), reconciliation | gRPC + HTTP webhook | `payments_db` |
 | `psp-sim` | Stand-in card processor: async outcomes, HMAC-signed, retried and duplicated webhooks | HTTP | memory |
 
 Infrastructure: Postgres (one instance, one database per service), Kafka

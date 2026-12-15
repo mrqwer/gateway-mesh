@@ -20,6 +20,7 @@ import (
 // Charge is the PSP's view of a payment.
 type Charge struct {
 	ID            string `json:"id"`
+	Kind          string `json:"kind"` // charge | payout
 	Reference     string `json:"reference"`
 	AmountCents   int64  `json:"amount_cents"`
 	Status        string `json:"status"` // pending | succeeded | failed
@@ -51,9 +52,25 @@ func (p *PSP) Charge(ctx context.Context, pay Payment, cardToken string) (Charge
 	return p.do(req)
 }
 
+// Payout asks the PSP to send money to destination. Idempotent by
+// reference (our payout id).
+func (p *PSP) Payout(ctx context.Context, po Payout) (Charge, error) {
+	body, _ := json.Marshal(map[string]any{
+		"reference": po.ID, "amount_cents": po.AmountCents, "currency": po.Currency,
+		"card_token": po.Destination, "callback_url": p.CallbackURL,
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.BaseURL+"/payouts", bytes.NewReader(body))
+	if err != nil {
+		return Charge{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return p.do(req)
+}
+
 // Lookup is what the reconciler uses when a webhook never arrived.
-func (p *PSP) Lookup(ctx context.Context, reference string) (Charge, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.BaseURL+"/charges?reference="+url.QueryEscape(reference), nil)
+// kind: "charges" or "payouts".
+func (p *PSP) Lookup(ctx context.Context, kind, reference string) (Charge, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.BaseURL+"/"+kind+"?reference="+url.QueryEscape(reference), nil)
 	if err != nil {
 		return Charge{}, err
 	}

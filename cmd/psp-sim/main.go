@@ -5,7 +5,8 @@
 // Card tokens decide the outcome: tok_decline -> failed (card_declined),
 // tok_insufficient -> failed (insufficient_funds), tok_nowebhook ->
 // succeeds but the webhook is never sent (only reconciliation finds it),
-// anything else -> succeeded.
+// anything else -> succeeded. Payouts (POST /payouts): tok_payout_fail ->
+// failed (destination_closed), anything else -> succeeded.
 //
 // ponytail: charges live in memory and are lost on restart; a simulator
 // does not need more.
@@ -31,6 +32,7 @@ import (
 
 type charge struct {
 	ID            string `json:"id"`
+	Kind          string `json:"kind"` // charge | payout
 	Reference     string `json:"reference"`
 	AmountCents   int64  `json:"amount_cents"`
 	Currency      string `json:"currency"`
@@ -65,15 +67,21 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"status":"OK"}`)) })
-	mux.HandleFunc("POST /charges", p.create)
+	mux.HandleFunc("POST /charges", p.create("charge"))
+	mux.HandleFunc("POST /payouts", p.create("payout"))
 	mux.HandleFunc("GET /charges", p.lookup)
+	mux.HandleFunc("GET /payouts", p.lookup)
 	addr := ":" + envStr("PORT", "8090")
 	log.Printf("psp-sim listening on %s", addr)
 	log.Fatal((&http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}).ListenAndServe())
 }
 
-// create is idempotent by reference (the merchant's payment id).
-func (p *psp) create(w http.ResponseWriter, r *http.Request) {
+// create is idempotent by reference (the merchant's payment/payout id).
+func (p *psp) create(kind string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { p.createKind(kind, w, r) }
+}
+
+func (p *psp) createKind(kind string, w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Reference   string `json:"reference"`
 		AmountCents int64  `json:"amount_cents"`
@@ -88,7 +96,7 @@ func (p *psp) create(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()
 	c, exists := p.byRef[req.Reference]
 	if !exists {
-		c = &charge{ID: "ch_" + uuid.NewString(), Reference: req.Reference, AmountCents: req.AmountCents,
+		c = &charge{ID: kind[:2] + "_" + uuid.NewString(), Kind: kind, Reference: req.Reference, AmountCents: req.AmountCents,
 			Currency: req.Currency, Status: "pending", callbackURL: req.CallbackURL, cardToken: req.CardToken}
 		p.byRef[req.Reference] = c
 	}
@@ -123,6 +131,8 @@ func (p *psp) settle(c *charge) {
 		c.Status, c.FailureReason = "failed", "card_declined"
 	case "tok_insufficient":
 		c.Status, c.FailureReason = "failed", "insufficient_funds"
+	case "tok_payout_fail":
+		c.Status, c.FailureReason = "failed", "destination_closed"
 	default:
 		c.Status = "succeeded"
 	}
@@ -133,7 +143,7 @@ func (p *psp) settle(c *charge) {
 		return
 	}
 	body, _ := json.Marshal(map[string]any{
-		"charge_id": out.ID, "reference": out.Reference, "status": out.Status,
+		"id": out.ID, "kind": out.Kind, "reference": out.Reference, "status": out.Status,
 		"amount_cents": out.AmountCents, "failure_reason": out.FailureReason,
 	})
 	p.deliver(out.callbackURL, body)

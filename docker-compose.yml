@@ -341,6 +341,10 @@ services:
     environment:
       - PSP_WEBHOOK_SECRET=${PSP_WEBHOOK_SECRET:-dev-psp-webhook-secret}
       - PSP_DUPLICATE_RATE=0.2
+      # real PSPs answer in seconds; also gives chaos tests a window to
+      # break things between the request and the webhook
+      - PSP_MIN_DELAY_MS=1000
+      - PSP_MAX_DELAY_MS=2000
 
 volumes:
   postgres_data:

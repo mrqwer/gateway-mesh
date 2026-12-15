@@ -146,6 +146,32 @@ sleep 3
 assert_eq "wallet credited exactly once per top-up" "$((B0 + 3300))" "$(balance)"
 assert_eq "payments listed for the caller" "8" "$(curl -s "$BASE_URL/api/v1/payments" -H "$AUTH" | jcount "['payments']")"
 
+echo "--- payouts: wallet -> card, reversed if the PSP fails ---"
+payout() { # KEY AMOUNT DEST -> json
+  curl -s -X POST "$BASE_URL/api/v1/payouts" -H "$AUTH" -H 'Content-Type: application/json' \
+    -H "Idempotency-Key: $1" -d "{\"wallet_id\":\"$WALLET_ID\",\"amount_cents\":$2,\"destination\":\"$3\"}"
+}
+wait_payout() { # ID MAX_SECONDS -> final status
+  local st=""
+  for _ in $(seq 1 $(( $2 * 2 ))); do
+    st=$(curl -s "$BASE_URL/api/v1/payouts/$1" -H "$AUTH" | jget "['status']")
+    case "$st" in completed|failed) break ;; esac
+    sleep 0.5
+  done
+  echo "$st"
+}
+B0=$(balance)
+O1=$(payout smoke-po-1 400 tok_visa | jget "['id']")
+assert_eq "payout completes" "completed" "$(wait_payout "$O1" 10)"
+assert_eq "payout debited the wallet" "$((B0 - 400))" "$(balance)"
+O2=$(payout smoke-po-2 500 tok_payout_fail | jget "['id']")
+assert_eq "PSP-failed payout ends failed" "failed" "$(wait_payout "$O2" 10)"
+assert_eq "failed payout reason" "destination_closed" "$(curl -s "$BASE_URL/api/v1/payouts/$O2" -H "$AUTH" | jget "['failure_reason']")"
+assert_eq "failed payout refunded (compensation)" "$((B0 - 400))" "$(balance)"
+O3=$(payout smoke-po-3 999999999 tok_visa)
+assert_eq "payout above the risk limit declined (payouts are risk-checked)" "failed declined_by_risk" "$(echo "$O3" | jget "['status']") $(echo "$O3" | jget "['failure_reason']")"
+assert_eq "declined payout moved no money" "$((B0 - 400))" "$(balance)"
+
 echo "--- audit: hash-chained event log ---"
 for _ in $(seq 1 20); do
   AUDIT=$(curl -s "$BASE_URL/api/v1/admin/audit/events?aggregate_id=$WALLET_ID&limit=200" -H "X-Admin-Token: $ADMIN_TOKEN")
@@ -165,6 +191,7 @@ FOREIGN=$(echo "$NOTIFS" | python3 -c "import json,sys; print(sum(n['user_id'] !
 assert_eq "notifications contain only the caller's own" "0" "$FOREIGN"
 if echo "$NOTIFS" | grep -q "declined"; then pass "risk denial notified via outbox -> Kafka"; else fail "risk denial notified via outbox -> Kafka"; fi
 if echo "$NOTIFS" | grep -q "credited to your wallet"; then pass "top-up notified"; else fail "top-up notified"; fi
+if echo "$NOTIFS" | grep -q "returned to your wallet"; then pass "payout reversal notified"; else fail "payout reversal notified"; fi
 
 REPORTS_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/v1/analytics/reports" -H "$AUTH")
 assert_eq "analytics reports endpoint returns 200" "200" "$REPORTS_CODE"

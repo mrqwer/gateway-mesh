@@ -23,6 +23,8 @@ const (
 	TypeRiskDenied           = "risk.transaction_denied"
 	TypePaymentCompleted     = "payment.completed"
 	TypePaymentFailed        = "payment.failed"
+	TypePayoutCompleted      = "payout.completed"
+	TypePayoutFailed         = "payout.failed"
 )
 
 // Envelope is the on-the-wire JSON shape for every event on the bus.
@@ -93,7 +95,8 @@ type RiskDeniedPayload struct {
 	Reason      string `json:"reason"`
 }
 
-// PaymentPayload is the Data of payment.completed and payment.failed.
+// PaymentPayload is the Data of payment.* and payout.* events (PaymentID
+// holds the payout id for payouts).
 type PaymentPayload struct {
 	PaymentID     string `json:"payment_id"`
 	UserID        string `json:"user_id"`
