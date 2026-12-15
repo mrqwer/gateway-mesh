@@ -98,6 +98,16 @@ func (s *WalletService) Transfer(ctx context.Context, fromWalletID, toWalletID s
 	return tx, nil
 }
 
+// Exchange converts between the same user's wallets at quoted amounts.
+// ponytail: no risk check - money stays with its owner. Add one if FX
+// becomes a fraud vector (e.g. rate arbitrage on stale quotes).
+func (s *WalletService) Exchange(ctx context.Context, userID, fromWalletID, toWalletID, fromCurrency, toCurrency string, amountOut, amountIn int64, idemKey string) (repository.Transaction, error) {
+	if amountOut <= 0 || amountIn <= 0 {
+		return repository.Transaction{}, ErrInvalidAmount
+	}
+	return s.repo.Exchange(ctx, fromWalletID, toWalletID, userID, fromCurrency, toCurrency, amountOut, amountIn, idemKey)
+}
+
 func (s *WalletService) ListTransactions(ctx context.Context, walletID string) ([]repository.Transaction, error) {
 	return s.repo.ListTransactions(ctx, walletID)
 }

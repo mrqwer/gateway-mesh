@@ -42,6 +42,8 @@ var (
 	ErrNotFound          = errors.New("wallet not found")
 	ErrWalletExists      = errors.New("wallet already exists for this user and currency")
 	ErrInsufficientFunds = errors.New("insufficient funds")
+	ErrCurrencyMismatch  = errors.New("wallets have different currencies")
+	ErrNotSameOwner      = errors.New("exchange is only between the same user's wallets")
 )
 
 type Wallet struct {
@@ -199,8 +201,36 @@ func (r *WalletRepository) Withdraw(ctx context.Context, walletID string, amount
 // the transfer_out ledger row (the "from" side), whose BalanceAfterCents
 // is the sender's resulting balance.
 func (r *WalletRepository) Transfer(ctx context.Context, fromWalletID, toWalletID string, amountCents int64, idemKey string) (Transaction, error) {
+	return r.move(ctx, fromWalletID, toWalletID, amountCents, amountCents, "transfer", idemKey, func(from, to Wallet) error {
+		if from.Currency != to.Currency {
+			return fmt.Errorf("%w: %s -> %s, convert through /fx first", ErrCurrencyMismatch, from.Currency, to.Currency)
+		}
+		return nil
+	})
+}
+
+// Exchange converts between two wallets of the same user at amounts fixed
+// by an fx quote: amountOut leaves `from` in fromCurrency, amountIn lands in
+// `to` in toCurrency.
+func (r *WalletRepository) Exchange(ctx context.Context, fromWalletID, toWalletID, userID, fromCurrency, toCurrency string, amountOut, amountIn int64, idemKey string) (Transaction, error) {
+	return r.move(ctx, fromWalletID, toWalletID, amountOut, amountIn, "exchange", idemKey, func(from, to Wallet) error {
+		if from.UserID != userID || to.UserID != userID {
+			return ErrNotSameOwner
+		}
+		if from.Currency != fromCurrency || to.Currency != toCurrency {
+			return fmt.Errorf("%w: quote is %s -> %s, wallets are %s -> %s",
+				ErrCurrencyMismatch, fromCurrency, toCurrency, from.Currency, to.Currency)
+		}
+		return nil
+	})
+}
+
+// move debits amountOut from one wallet and credits amountIn to another in
+// one transaction, writing <kind>_out / <kind>_in ledger rows. check sees
+// both wallets before any money moves.
+func (r *WalletRepository) move(ctx context.Context, fromWalletID, toWalletID string, amountOut, amountIn int64, kind, idemKey string, check func(from, to Wallet) error) (Transaction, error) {
 	if fromWalletID == toWalletID {
-		return Transaction{}, fmt.Errorf("%w: cannot transfer to the same wallet", ErrInsufficientFunds)
+		return Transaction{}, fmt.Errorf("%w: cannot move money to the same wallet", ErrInsufficientFunds)
 	}
 
 	dbtx, err := r.pool.Begin(ctx)
@@ -215,15 +245,33 @@ func (r *WalletRepository) Transfer(ctx context.Context, fromWalletID, toWalletI
 		return existing, nil
 	}
 
+	// Owner and currency never change, so no lock is needed to check them.
+	var from, to Wallet
+	for _, w := range []*Wallet{&from, &to} {
+		id := fromWalletID
+		if w == &to {
+			id = toWalletID
+		}
+		err := dbtx.QueryRow(ctx, `SELECT id, user_id, currency FROM wallets WHERE id = $1`, id).Scan(&w.ID, &w.UserID, &w.Currency)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Transaction{}, ErrNotFound
+		}
+		if err != nil {
+			return Transaction{}, fmt.Errorf("load wallet: %w", err)
+		}
+	}
+	if err := check(from, to); err != nil {
+		return Transaction{}, err
+	}
+
 	// Deadlock prevention: always lock wallets in a fixed (lexicographic)
 	// order, never in caller-supplied "from, to" order.
 	firstID, secondID := fromWalletID, toWalletID
-	firstDelta, secondDelta := -amountCents, amountCents
+	firstDelta, secondDelta := -amountOut, amountIn
 	if toWalletID < fromWalletID {
 		firstID, secondID = toWalletID, fromWalletID
-		firstDelta, secondDelta = amountCents, -amountCents
+		firstDelta, secondDelta = amountIn, -amountOut
 	}
-
 	if _, err := lockAndAdjust(ctx, dbtx, firstID, firstDelta); err != nil {
 		return Transaction{}, err
 	}
@@ -231,9 +279,7 @@ func (r *WalletRepository) Transfer(ctx context.Context, fromWalletID, toWalletI
 		return Transaction{}, err
 	}
 
-	// Both rows are locked+updated; a plain read (no FOR UPDATE needed, we
-	// already hold the locks) gets each side's post-transfer balance for
-	// the ledger rows below.
+	// Both rows are locked+updated; plain reads get the post-move balances.
 	fromBalance, err := currentBalance(ctx, dbtx, fromWalletID)
 	if err != nil {
 		return Transaction{}, err
@@ -243,20 +289,18 @@ func (r *WalletRepository) Transfer(ctx context.Context, fromWalletID, toWalletI
 		return Transaction{}, err
 	}
 
-	outRecord, err := insertLedgerRow(ctx, dbtx, fromWalletID, "transfer_out", amountCents, fromBalance, &toWalletID, idemKey)
+	outRecord, err := insertLedgerRow(ctx, dbtx, fromWalletID, kind+"_out", amountOut, fromBalance, &toWalletID, idemKey)
 	if err != nil {
 		return Transaction{}, err
 	}
-	if _, err := insertLedgerRow(ctx, dbtx, toWalletID, "transfer_in", amountCents, toBalance, &fromWalletID, idemKey); err != nil {
+	if _, err := insertLedgerRow(ctx, dbtx, toWalletID, kind+"_in", amountIn, toBalance, &fromWalletID, idemKey); err != nil {
 		return Transaction{}, err
 	}
-
 	if err := enqueueTxEvent(ctx, dbtx, outRecord); err != nil {
 		return Transaction{}, err
 	}
-
 	if err := dbtx.Commit(ctx); err != nil {
-		return Transaction{}, fmt.Errorf("commit transfer: %w", err)
+		return Transaction{}, fmt.Errorf("commit %s: %w", kind, err)
 	}
 	return outRecord, nil
 }
