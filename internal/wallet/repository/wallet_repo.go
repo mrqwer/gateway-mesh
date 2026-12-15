@@ -17,6 +17,9 @@
 //  4. Every mutation accepts an idempotency key; replaying the same key
 //     against the same wallet returns the original result instead of
 //     applying the change twice - required for safe client-side retries.
+//  5. The wallet.transaction_completed event is written to the outbox in
+//     the same transaction (pkg/outbox), so a committed money movement can
+//     never be missing its event, and a rolled-back one never has one.
 package repository
 
 import (
@@ -28,7 +31,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/mrqwer/gateway-mesh/pkg/events"
+	"github.com/mrqwer/gateway-mesh/pkg/outbox"
 )
+
+const eventSource = "wallet-service"
 
 var (
 	ErrNotFound          = errors.New("wallet not found")
@@ -144,6 +152,10 @@ func (r *WalletRepository) Deposit(ctx context.Context, walletID string, amountC
 		return Transaction{}, err
 	}
 
+	if err := enqueueTxEvent(ctx, dbtx, record); err != nil {
+		return Transaction{}, err
+	}
+
 	if err := dbtx.Commit(ctx); err != nil {
 		return Transaction{}, fmt.Errorf("commit deposit: %w", err)
 	}
@@ -170,6 +182,10 @@ func (r *WalletRepository) Withdraw(ctx context.Context, walletID string, amount
 
 	record, err := insertLedgerRow(ctx, dbtx, walletID, "withdraw", amountCents, newBalance, nil, idemKey)
 	if err != nil {
+		return Transaction{}, err
+	}
+
+	if err := enqueueTxEvent(ctx, dbtx, record); err != nil {
 		return Transaction{}, err
 	}
 
@@ -232,6 +248,10 @@ func (r *WalletRepository) Transfer(ctx context.Context, fromWalletID, toWalletI
 		return Transaction{}, err
 	}
 	if _, err := insertLedgerRow(ctx, dbtx, toWalletID, "transfer_in", amountCents, toBalance, &fromWalletID, idemKey); err != nil {
+		return Transaction{}, err
+	}
+
+	if err := enqueueTxEvent(ctx, dbtx, outRecord); err != nil {
 		return Transaction{}, err
 	}
 
@@ -332,6 +352,16 @@ func insertLedgerRow(ctx context.Context, dbtx pgx.Tx, walletID, txType string, 
 		return Transaction{}, fmt.Errorf("insert ledger row: %w", err)
 	}
 	return t, nil
+}
+
+func enqueueTxEvent(ctx context.Context, dbtx pgx.Tx, t Transaction) error {
+	return outbox.Enqueue(ctx, dbtx, eventSource, events.TypeWalletTxCompleted, t.WalletID, events.WalletTxCompletedPayload{
+		WalletID:      t.WalletID,
+		Type:          t.Type,
+		AmountCents:   t.AmountCents,
+		BalanceCents:  t.BalanceAfterCents,
+		TransactionID: t.ID,
+	})
 }
 
 func isUniqueViolation(err error) bool {

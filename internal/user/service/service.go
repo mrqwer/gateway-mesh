@@ -10,7 +10,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/mrqwer/gateway-mesh/internal/user/repository"
-	"github.com/mrqwer/gateway-mesh/pkg/events"
 )
 
 var ErrInvalidInput = errors.New("invalid input")
@@ -18,18 +17,14 @@ var ErrInvalidInput = errors.New("invalid input")
 // Publisher is the subset of eventbus.Publisher the service needs -
 // declared here (consumer side) so this package doesn't depend on Kafka
 // wiring details and stays trivially unit-testable with a fake.
-type Publisher interface {
-	Publish(ctx context.Context, eventType, aggregateID, traceID string, data any) error
-}
 
 type UserService struct {
-	repo      *repository.UserRepository
-	publisher Publisher
-	logger    *zap.Logger
+	repo   *repository.UserRepository
+	logger *zap.Logger
 }
 
-func NewUserService(repo *repository.UserRepository, publisher Publisher, logger *zap.Logger) *UserService {
-	return &UserService{repo: repo, publisher: publisher, logger: logger}
+func NewUserService(repo *repository.UserRepository, logger *zap.Logger) *UserService {
+	return &UserService{repo: repo, logger: logger}
 }
 
 // CreateUser owns password hashing: user-service is the sole custodian of
@@ -50,15 +45,6 @@ func (s *UserService) CreateUser(ctx context.Context, name, email, password stri
 	user, err := s.repo.Create(ctx, name, email, string(hash))
 	if err != nil {
 		return repository.User{}, err
-	}
-
-	// Best-effort: a failed publish must not fail registration (the user
-	// row is already committed). Downstream services simply won't see a
-	// welcome notification - acceptable, logged, and the trade-off a full
-	// transactional outbox would remove (see docs/ARCHITECTURE.md).
-	payload := events.UserRegisteredPayload{UserID: user.ID, Email: user.Email, Name: user.Name}
-	if err := s.publisher.Publish(ctx, events.TypeUserRegistered, user.ID, "", payload); err != nil {
-		s.logger.Warn("failed to publish user.registered event", zap.String("user_id", user.ID), zap.Error(err))
 	}
 
 	return user, nil

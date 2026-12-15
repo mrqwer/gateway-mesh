@@ -75,6 +75,10 @@ func NewMetrics(service string) *Metrics {
 }
 
 // Handler serves the Prometheus exposition format at /metrics.
+// Registerer lets other packages (e.g. pkg/outbox) expose their own metrics
+// on this service's /metrics endpoint.
+func (m *Metrics) Registerer() prometheus.Registerer { return m.registry }
+
 func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
 }

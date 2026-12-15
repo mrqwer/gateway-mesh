@@ -10,6 +10,7 @@ import (
 	migrations "github.com/mrqwer/gateway-mesh/migrations/billing"
 	"github.com/mrqwer/gateway-mesh/pkg/bootstrap"
 	"github.com/mrqwer/gateway-mesh/pkg/eventbus"
+	"github.com/mrqwer/gateway-mesh/pkg/outbox"
 	"github.com/mrqwer/gateway-mesh/pkg/resilience"
 	"github.com/mrqwer/gateway-mesh/pkg/svcconfig"
 	billingpb "github.com/mrqwer/gateway-mesh/proto/billing"
@@ -34,7 +35,8 @@ func main() {
 	defer func() { _ = publisher.Close() }()
 
 	repo := repository.NewBillingRepository(svc.DB)
-	billingSvc := service.NewBillingService(repo, walletpb.NewWalletServiceClient(walletConn), publisher, svc.Logger)
+	billingSvc := service.NewBillingService(repo, walletpb.NewWalletServiceClient(walletConn), svc.Logger)
+	svc.RunInBackground(outbox.NewRelay(svc.DB, publisher, svc.Logger, svc.Metrics.Registerer()).Run)
 	h := handler.NewBillingHandler(billingSvc, svc.Logger)
 	billingpb.RegisterBillingServiceServer(svc.GRPCServer, h)
 

@@ -10,6 +10,7 @@ import (
 	migrations "github.com/mrqwer/gateway-mesh/migrations/wallet"
 	"github.com/mrqwer/gateway-mesh/pkg/bootstrap"
 	"github.com/mrqwer/gateway-mesh/pkg/eventbus"
+	"github.com/mrqwer/gateway-mesh/pkg/outbox"
 	walletpb "github.com/mrqwer/gateway-mesh/proto/wallet"
 )
 
@@ -25,7 +26,8 @@ func main() {
 	defer func() { _ = publisher.Close() }()
 
 	repo := repository.NewWalletRepository(svc.DB)
-	walletSvc := service.NewWalletService(repo, publisher, svc.Logger)
+	walletSvc := service.NewWalletService(repo, svc.Logger)
+	svc.RunInBackground(outbox.NewRelay(svc.DB, publisher, svc.Logger, svc.Metrics.Registerer()).Run)
 	h := handler.NewWalletHandler(walletSvc, svc.Logger)
 	walletpb.RegisterWalletServiceServer(svc.GRPCServer, h)
 

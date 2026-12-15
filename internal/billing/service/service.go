@@ -8,25 +8,19 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/mrqwer/gateway-mesh/internal/billing/repository"
-	"github.com/mrqwer/gateway-mesh/pkg/events"
 	walletpb "github.com/mrqwer/gateway-mesh/proto/wallet"
 )
 
 var ErrInvalidAmount = errors.New("amount must be positive")
 
-type Publisher interface {
-	Publish(ctx context.Context, eventType, aggregateID, traceID string, data any) error
-}
-
 type BillingService struct {
 	repo         *repository.BillingRepository
 	walletClient walletpb.WalletServiceClient
-	publisher    Publisher
 	logger       *zap.Logger
 }
 
-func NewBillingService(repo *repository.BillingRepository, walletClient walletpb.WalletServiceClient, publisher Publisher, logger *zap.Logger) *BillingService {
-	return &BillingService{repo: repo, walletClient: walletClient, publisher: publisher, logger: logger}
+func NewBillingService(repo *repository.BillingRepository, walletClient walletpb.WalletServiceClient, logger *zap.Logger) *BillingService {
+	return &BillingService{repo: repo, walletClient: walletClient, logger: logger}
 }
 
 func (s *BillingService) CreateInvoice(ctx context.Context, userID string, amountCents int64, currency, description string) (repository.Invoice, error) {
@@ -90,20 +84,11 @@ func (s *BillingService) PayInvoice(ctx context.Context, invoiceID, walletID, id
 		return repository.Invoice{}, err
 	}
 
-	s.publishPaid(ctx, paid)
 	return paid, nil
 }
 
-func (s *BillingService) publishPaid(ctx context.Context, inv repository.Invoice) {
-	payload := events.InvoicePaidPayload{InvoiceID: inv.ID, UserID: inv.UserID, AmountCents: inv.AmountCents, Currency: inv.Currency}
-	if err := s.publisher.Publish(ctx, events.TypeInvoicePaid, inv.ID, "", payload); err != nil {
-		s.logger.Warn("failed to publish billing.invoice_paid event", zap.String("invoice_id", inv.ID), zap.Error(err))
-	}
-}
-
 func (s *BillingService) publishFailed(ctx context.Context, inv repository.Invoice, reason string) {
-	payload := events.InvoicePaymentFailedPayload{InvoiceID: inv.ID, UserID: inv.UserID, Reason: reason}
-	if err := s.publisher.Publish(ctx, events.TypeInvoicePaymentFailed, inv.ID, "", payload); err != nil {
-		s.logger.Warn("failed to publish billing.invoice_payment_failed event", zap.String("invoice_id", inv.ID), zap.Error(err))
+	if err := s.repo.RecordPaymentFailed(ctx, inv, reason); err != nil {
+		s.logger.Warn("failed to queue billing.invoice_payment_failed event", zap.String("invoice_id", inv.ID), zap.Error(err))
 	}
 }
