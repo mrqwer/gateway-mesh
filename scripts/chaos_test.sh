@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Chaos test against the running compose stack (`make docker-up`, run from
+# the repo root via `make chaos`). A probe keeps sending real traffic
+# (deposits + profile reads through the LB) while faults are injected one
+# at a time; each fault has a success-rate budget. Then it checks the two
+# invariants that matter most for a payments system:
+#
+#   1. money: every wallet balance equals the sum of its ledger - chaos
+#      neither created nor destroyed a cent;
+#   2. events: every ledger row written during the run reached analytics
+#      via outbox -> Kafka -> consumer exactly once in effect (none lost,
+#      duplicates deduped).
+set -uo pipefail
+
+BASE_URL="${BASE_URL:-http://localhost:8080}"
+PASS=0
+FAIL=0
+pass() { PASS=$((PASS+1)); echo "  OK   $1"; }
+fail() { FAIL=$((FAIL+1)); echo "  FAIL $1"; }
+
+psql_q() { docker compose exec -T postgres psql -U postgres -d "$1" -tAc "$2"; }
+jget() { python3 -c "import json,sys; print(json.load(sys.stdin)$1)"; }
+
+wait_healthy() {
+  # start, not up: up would recreate containers whose config came from
+  # shell env (e.g. the raised rate limit of `make docker-up-highload`).
+  docker compose start >/dev/null 2>&1
+  for _ in $(seq 1 60); do
+    curl -sf -m 2 "$BASE_URL/health" >/dev/null && break
+    sleep 1
+  done
+  sleep 8 # let Consul health checks re-admit restarted replicas
+}
+
+# probe SECONDS OUTFILE: alternating deposit / profile read, one line per
+# request with its HTTP code.
+probe() {
+  local end=$((SECONDS + $1)) i=0
+  : >"$2"
+  while [ $SECONDS -lt $end ]; do
+    i=$((i + 1))
+    if [ $((i % 2)) -eq 0 ]; then
+      curl -s -o /dev/null -m 5 -w '%{http_code}\n' -X POST "$BASE_URL/api/v1/wallets/$WALLET_ID/deposit" \
+        -H "$AUTH" -H 'Content-Type: application/json' -H "Idempotency-Key: chaos-$RUN-$i" \
+        -d '{"amount_cents":1}' >>"$2"
+    else
+      curl -s -o /dev/null -m 5 -w '%{http_code}\n' "$BASE_URL/api/v1/users/me" -H "$AUTH" >>"$2"
+    fi
+  done
+}
+
+# fault NAME MIN_SUCCESS_PCT DURATION INJECT_CMD
+fault() {
+  local name="$1" budget="$2" dur="$3" inject="$4" out
+  out=$(mktemp)
+  probe "$dur" "$out" &
+  local probe_pid=$!
+  sleep 2
+  eval "$inject" >/dev/null 2>&1
+  wait "$probe_pid"
+  local total ok rate
+  total=$(wc -l <"$out")
+  ok=$(grep -c '^200$' "$out")
+  rate=$(python3 -c "print(round(100*$ok/max($total,1),2))")
+  local summary="$name: $ok/$total ok (${rate}%, budget >= ${budget}%) codes: $(sort "$out" | uniq -c | tr -s ' ' | tr '\n' ' ')"
+  python3 -c "import sys; sys.exit(0 if $rate >= $budget else 1)" && pass "$summary" || fail "$summary"
+  rm -f "$out"
+  wait_healthy
+}
+
+echo "=== chaos test against $BASE_URL ==="
+RUN=$(date +%s)
+EMAIL="chaos-$RUN@example.com"
+curl -s -X POST "$BASE_URL/api/v1/auth/register" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"Chaos\",\"email\":\"$EMAIL\",\"password\":\"chaospass123\"}" >/dev/null
+TOKEN=$(curl -s -X POST "$BASE_URL/api/v1/auth/login" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$EMAIL\",\"password\":\"chaospass123\"}" | jget "['access_token']")
+AUTH="Authorization: Bearer $TOKEN"
+WALLET_ID=$(curl -s -X POST "$BASE_URL/api/v1/wallets" -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"currency":"USD"}' | jget "['id']")
+[ -n "$WALLET_ID" ] || { echo "setup failed"; exit 1; }
+
+LEDGER0=$(psql_q wallet_db "SELECT count(*) FROM wallet_transactions")
+EVENTS0=$(psql_q analytics_db "SELECT count(*) FROM processed_events")
+
+first() { docker compose ps -q "$1" | head -1; }
+
+echo "--- faults (probe traffic runs through each) ---"
+fault "baseline, no fault"                 99.9 10 "true"
+fault "SIGKILL one wallet replica"         99   20 'docker kill "$(first wallet-service)"'
+fault "SIGKILL one user replica"           99   20 'docker kill "$(first user-service)"'
+fault "graceful stop of one gateway"       99   20 'docker stop -t 30 "$(first gateway-service)"'
+fault "Redis down (limiter fails open)"    99   20 'docker compose stop redis'
+fault "Kafka down (outbox buffers events)" 99   30 'docker compose stop kafka'
+# Single Postgres, no replica: an outage of the source of truth is expected
+# to fail writes. What's judged is that nothing is corrupted and the system
+# recovers by itself once it is back.
+fault "Postgres restart (no HA - recovery)" 50  30 'docker compose restart postgres'
+
+echo "--- invariants ---"
+MISMATCH=$(psql_q wallet_db "
+  SELECT count(*) FROM wallets w
+  LEFT JOIN (SELECT wallet_id, sum(CASE WHEN type IN ('deposit','transfer_in') THEN amount_cents ELSE -amount_cents END) s
+             FROM wallet_transactions GROUP BY wallet_id) l ON l.wallet_id = w.id
+  WHERE w.balance_cents <> coalesce(l.s, 0)")
+[ "$MISMATCH" = "0" ] && pass "money: every balance equals its ledger sum" || fail "money: $MISMATCH wallets disagree with their ledger"
+
+# Wait for the outbox to drain and consumers to catch up.
+for _ in $(seq 1 90); do
+  LEDGER1=$(psql_q wallet_db "SELECT count(*) FROM wallet_transactions")
+  EVENTS1=$(psql_q analytics_db "SELECT count(*) FROM processed_events")
+  PENDING=$(psql_q wallet_db "SELECT count(*) FROM outbox")
+  # +1: the probe user's own user.registered event also lands in analytics
+  [ "$PENDING" = "0" ] && [ $((EVENTS1 - EVENTS0)) -ge $((LEDGER1 - LEDGER0)) ] && break
+  sleep 1
+done
+NEW_TX=$((LEDGER1 - LEDGER0))
+NEW_EV=$((EVENTS1 - EVENTS0))
+[ "$PENDING" = "0" ] && pass "outbox drained after Kafka came back" || fail "outbox still has $PENDING events"
+[ "$NEW_EV" -ge "$NEW_TX" ] && pass "events: $NEW_TX ledger rows -> $NEW_EV analytics events (none lost)" \
+  || fail "events: $NEW_TX ledger rows but only $NEW_EV analytics events - events were lost"
+
+echo "=== chaos results: $PASS passed, $FAIL failed ==="
+[ "$FAIL" -eq 0 ]
