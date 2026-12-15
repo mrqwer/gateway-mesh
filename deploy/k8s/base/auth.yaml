@@ -15,6 +15,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: auth-service
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8001"
     spec:
       securityContext: {runAsNonRoot: true, runAsUser: 10001}
       containers:

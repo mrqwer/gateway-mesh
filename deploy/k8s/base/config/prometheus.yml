@@ -1,3 +1,9 @@
+# Kubernetes variant of deploy/observability/prometheus.yml. It differs on
+# purpose: in compose each service name resolves to every replica's IP
+# (dns_sd), but a ClusterIP Service resolves to one virtual IP, so a static
+# target would scrape a random pod per scrape. Here Prometheus lists pods
+# through the Kubernetes API (RBAC in prometheus.yaml) and scrapes every pod
+# annotated with prometheus.io/scrape: "true" on its prometheus.io/port.
 global:
   scrape_interval: 5s
   evaluation_interval: 5s
@@ -6,30 +12,29 @@ rule_files:
   - /etc/prometheus/alert_rules.yml
 
 scrape_configs:
-  - job_name: gateway
-    static_configs:
-      - targets: ["gateway-service:8080"]
-
-  - job_name: auth-service
-    static_configs:
-      - targets: ["auth-service:8001"]
-
-  - job_name: user-service
-    static_configs:
-      - targets: ["user-service:8002"]
-
-  - job_name: wallet-service
-    static_configs:
-      - targets: ["wallet-service:8003"]
-
-  - job_name: billing-service
-    static_configs:
-      - targets: ["billing-service:8004"]
-
-  - job_name: notification-service
-    static_configs:
-      - targets: ["notification-service:8005"]
-
-  - job_name: analytics-service
-    static_configs:
-      - targets: ["analytics-service:8006"]
+  - job_name: pods
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [gateway-mesh]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+        action: keep
+        regex: "true"
+      - source_labels: [__meta_kubernetes_pod_phase]
+        action: keep
+        regex: Running
+      - source_labels: [__meta_kubernetes_pod_ip, __meta_kubernetes_pod_annotation_prometheus_io_port]
+        regex: (.+);(\d+)
+        replacement: $1:$2
+        target_label: __address__
+      # job = the service name, matching the compose job names the alert
+      # rules and the Grafana dashboard query by (gateway, wallet-service, ...).
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+        target_label: job
+      - source_labels: [job]
+        regex: gateway-service
+        replacement: gateway
+        target_label: job
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod

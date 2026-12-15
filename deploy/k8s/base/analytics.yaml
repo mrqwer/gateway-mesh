@@ -15,6 +15,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: analytics-service
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8006"
     spec:
       securityContext: {runAsNonRoot: true, runAsUser: 10001}
       containers:
@@ -30,6 +33,9 @@ spec:
             - name: POSTGRES_PASSWORD
               valueFrom: {secretKeyRef: {name: app-secrets, key: POSTGRES_PASSWORD}}
             - name: DATABASE_URL
+              value: "postgres://postgres:$(POSTGRES_PASSWORD)@pgbouncer:5432/analytics_db?sslmode=disable"
+            # Migrations bypass PgBouncer (session-level advisory lock).
+            - name: MIGRATE_DATABASE_URL
               value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres:5432/analytics_db?sslmode=disable"
           readinessProbe:
             httpGet: {path: /health, port: 8006}

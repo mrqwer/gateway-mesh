@@ -39,6 +39,13 @@ jobs:
       - name: go test -race
         run: go test ./... -race -count=1 -v
 
+  k8s-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render and schema-check every overlay
+        run: make k8s-validate
+
   docker-build:
     runs-on: ubuntu-latest
     needs: [test]
