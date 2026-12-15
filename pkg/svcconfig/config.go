@@ -49,6 +49,7 @@ type Config struct {
 	JWTAccessTTL   time.Duration
 	JWTRefreshTTL  time.Duration
 	AllowedOrigins []string
+	TrustedProxies []string // CIDRs/IPs allowed to set X-Forwarded-For; empty = trust nobody
 	RateLimitRPS   int
 	RateLimitBurst int
 
@@ -89,6 +90,7 @@ func Load(serviceName string) *Config {
 		JWTAccessTTL:   getDuration("JWT_ACCESS_TTL_MIN", 15*time.Minute, time.Minute),
 		JWTRefreshTTL:  getDuration("JWT_REFRESH_TTL_HOURS", 168*time.Hour, time.Hour),
 		AllowedOrigins: splitCSV(getString("ALLOWED_ORIGINS", "*")),
+		TrustedProxies: trustedProxies(),
 		RateLimitRPS:   getInt("RATE_LIMIT_RPS", 100),
 		RateLimitBurst: getInt("RATE_LIMIT_BURST", 50),
 
@@ -151,6 +153,16 @@ func splitCSV(value string) []string {
 		return []string{"*"}
 	}
 	return out
+}
+
+// trustedProxies is deliberately not splitCSV: that defaults to "*", and
+// "trust every proxy" is exactly the hole this setting exists to close.
+func trustedProxies() []string {
+	v := getString("TRUSTED_PROXIES", "")
+	if v == "" {
+		return nil
+	}
+	return splitCSV(v)
 }
 
 // ownIP is this replica's routable address, registered in Consul so callers

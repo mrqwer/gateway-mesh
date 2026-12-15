@@ -57,6 +57,12 @@ func (g *Gateway) Close() {
 
 func setupRouter(clients *handlers.ServiceClients, logger *zap.Logger, metrics *telemetry.Metrics, cfg *svcconfig.Config, limiter *ratelimit.Limiter) *gin.Engine {
 	router := gin.New()
+	// gin trusts X-Forwarded-For from *any* peer by default, which lets a
+	// client pick its own "IP" and walk straight past the per-IP rate
+	// limiter. Only the load balancer in front of us may set it.
+	if err := router.SetTrustedProxies(cfg.TrustedProxies); err != nil {
+		logger.Fatal("invalid TRUSTED_PROXIES", zap.Error(err))
+	}
 
 	router.Use(middleware.Recovery(logger))
 	router.Use(telemetry.RequestIDMiddleware())
