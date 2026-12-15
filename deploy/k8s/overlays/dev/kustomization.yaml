@@ -5,6 +5,7 @@ namespace: gateway-mesh
 
 resources:
   - ../../base
+  - psp-sim.yaml
 
 # Dev: single replica everywhere (no HA needed on a dev cluster/kind/minikube),
 # smaller resource footprint, verbose logging. HPAs are left in place but

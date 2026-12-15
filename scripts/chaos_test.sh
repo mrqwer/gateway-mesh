@@ -123,6 +123,30 @@ wait_healthy
 code=$(withdraw_code risk-back 50000)
 [ "$code" = "200" ] && pass "risk back: \$500 withdraw allowed again" || fail "risk back: \$500 withdraw got $code, want 200"
 
+echo "--- payments-service down while the PSP delivers webhooks ---"
+balance() { curl -s "$BASE_URL/api/v1/wallets/$WALLET_ID" -H "$AUTH" | jget "['balance_cents']"; }
+B0=$(balance)
+PIDS=""
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  PIDS="$PIDS $(curl -s -X POST "$BASE_URL/api/v1/payments/topups" -H "$AUTH" -H 'Content-Type: application/json' \
+    -H "Idempotency-Key: chaos-$RUN-pay-$i" -d "{\"wallet_id\":\"$WALLET_ID\",\"amount_cents\":100,\"card_token\":\"tok_visa\"}" | jget "['id']")"
+done
+docker compose stop payments-service >/dev/null 2>&1 # webhooks now fail; the PSP retries
+sleep 10
+wait_healthy
+DONE=0
+for _ in $(seq 1 60); do
+  DONE=0
+  for p in $PIDS; do
+    [ "$(curl -s "$BASE_URL/api/v1/payments/$p" -H "$AUTH" | jget "['status']")" = "completed" ] && DONE=$((DONE + 1))
+  done
+  [ "$DONE" = 10 ] && break
+  sleep 1
+done
+[ "$DONE" = 10 ] && pass "payments: 10/10 top-ups completed after the outage" || fail "payments: only $DONE/10 top-ups completed"
+B1=$(balance)
+[ $((B1 - B0)) = 1000 ] && pass "payments: wallet credited exactly once each (+1000)" || fail "payments: wallet changed by $((B1 - B0)), want +1000"
+
 echo "--- invariants ---"
 MISMATCH=$(psql_q wallet_db "
   SELECT count(*) FROM wallets w

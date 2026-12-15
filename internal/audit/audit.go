@@ -25,8 +25,8 @@ import (
 
 // appendLock serializes appends: each record needs the previous hash.
 // ponytail: one global chain, so audit throughput is one fsync'd
-// transaction at a time (~200/s on the lab disk) and it lags under
-// highload. Upgrade path: one chain per Kafka partition (lock key =
+// transaction at a time (~350 events/s measured on the lab disk) and it
+// lags under highload. Upgrade path: one chain per Kafka partition (lock key =
 // partition, chain head per partition) or batch many events per transaction.
 const appendLock = 0x6175646974 // "audit"
 

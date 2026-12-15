@@ -1,0 +1,95 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments-service
+  namespace: gateway-mesh
+  labels:
+    app.kubernetes.io/name: payments-service
+    app.kubernetes.io/part-of: gateway-mesh
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: payments-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: payments-service
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8009"
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001}
+      containers:
+        - name: payments-service
+          image: gateway-mesh-payments-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {containerPort: 50059, name: grpc}
+            - {containerPort: 8009, name: http}
+          envFrom:
+            - configMapRef: {name: app-config}
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: app-secrets, key: POSTGRES_PASSWORD}}
+            - name: DATABASE_URL
+              value: "postgres://postgres:$(POSTGRES_PASSWORD)@pgbouncer:5432/payments_db?sslmode=disable"
+            # Migrations bypass PgBouncer (session-level advisory lock).
+            - name: MIGRATE_DATABASE_URL
+              value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres:5432/payments_db?sslmode=disable"
+            # prod: the real PSP's API and the public webhook URL it calls
+            # (route /webhooks/psp through the ingress to port 8009).
+            - {name: PSP_URL, value: "http://psp-sim:8090"}
+            - {name: PSP_CALLBACK_URL, value: "http://payments-service:8009/webhooks/psp"}
+            - name: PSP_WEBHOOK_SECRET
+              valueFrom: {secretKeyRef: {name: app-secrets, key: PSP_WEBHOOK_SECRET}}
+          readinessProbe:
+            httpGet: {path: /health, port: 8009}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: 8009}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 96Mi}
+            limits: {cpu: 500m, memory: 192Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payments-service
+  namespace: gateway-mesh
+spec:
+  selector:
+    app.kubernetes.io/name: payments-service
+  ports:
+    - {name: grpc, port: 50059, targetPort: 50059}
+    - {name: http, port: 8009, targetPort: 8009}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: payments-service
+  namespace: gateway-mesh
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: payments-service}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: payments-service
+  namespace: gateway-mesh
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: payments-service}
+  # Kafka consumer: replicas beyond the domain-events topic's partition
+  # count (3, see kafka-init-job.yaml) sit idle inside this consumer
+  # group - raise the topic's partition count before raising maxReplicas
+  # past that (see docs/OPERATIONS.md §6).
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}

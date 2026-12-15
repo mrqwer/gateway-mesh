@@ -1,0 +1,38 @@
+# Dev only: the card-processor simulator. Prod points PSP_URL at the real PSP.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: psp-sim
+  labels: {app.kubernetes.io/name: psp-sim, app.kubernetes.io/part-of: gateway-mesh}
+spec:
+  replicas: 1 # charges live in memory
+  selector:
+    matchLabels: {app.kubernetes.io/name: psp-sim}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: psp-sim}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001}
+      containers:
+        - name: psp-sim
+          image: gateway-mesh-psp-sim:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {containerPort: 8090, name: http}
+          env:
+            - name: PSP_WEBHOOK_SECRET
+              valueFrom: {secretKeyRef: {name: app-secrets, key: PSP_WEBHOOK_SECRET}}
+          readinessProbe:
+            httpGet: {path: /health, port: 8090}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: psp-sim
+spec:
+  selector: {app.kubernetes.io/name: psp-sim}
+  ports:
+    - {name: http, port: 8090, targetPort: 8090}

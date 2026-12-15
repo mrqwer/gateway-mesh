@@ -117,6 +117,35 @@ assert_eq "admin unblocks user" "200" "$(curl -s -o /dev/null -w "%{http_code}" 
   -H "X-Admin-Token: $ADMIN_TOKEN")"
 assert_eq "unblocked user can withdraw again" "200" "$(wd smoke-wd-unblocked 100)"
 
+echo "--- payments: card top-up through the PSP ---"
+balance() { curl -s "$BASE_URL/api/v1/wallets/$WALLET_ID" -H "$AUTH" | jget "['balance_cents']"; }
+topup() { # KEY AMOUNT CARD -> json
+  curl -s -X POST "$BASE_URL/api/v1/payments/topups" -H "$AUTH" -H 'Content-Type: application/json' \
+    -H "Idempotency-Key: $1" -d "{\"wallet_id\":\"$WALLET_ID\",\"amount_cents\":$2,\"card_token\":\"$3\"}"
+}
+wait_payment() { # ID MAX_SECONDS -> final status
+  local st=""
+  for _ in $(seq 1 $(( $2 * 2 ))); do
+    st=$(curl -s "$BASE_URL/api/v1/payments/$1" -H "$AUTH" | jget "['status']")
+    case "$st" in completed|failed|review) break ;; esac
+    sleep 0.5
+  done
+  echo "$st"
+}
+B0=$(balance)
+P1=$(topup smoke-pay-1 2500 tok_visa | jget "['id']")
+assert_eq "top-up replay returns the same payment" "$P1" "$(topup smoke-pay-1 2500 tok_visa | jget "['id']")"
+assert_eq "top-up completes via signed webhook" "completed" "$(wait_payment "$P1" 10)"
+P2=$(topup smoke-pay-2 700 tok_decline | jget "['id']")
+assert_eq "declined card fails the top-up" "failed" "$(wait_payment "$P2" 10)"
+P3=$(topup smoke-pay-3 300 tok_nowebhook | jget "['id']")
+assert_eq "lost webhook settled by the reconciler" "completed" "$(wait_payment "$P3" 30)"
+for i in 1 2 3 4 5; do topup "smoke-pay-many-$i" 100 tok_visa >/dev/null; done
+sleep 3
+# 2500 + 300 + 5x100; the PSP duplicates ~20% of webhooks, none may double-credit
+assert_eq "wallet credited exactly once per top-up" "$((B0 + 3300))" "$(balance)"
+assert_eq "payments listed for the caller" "8" "$(curl -s "$BASE_URL/api/v1/payments" -H "$AUTH" | jcount "['payments']")"
+
 echo "--- audit: hash-chained event log ---"
 for _ in $(seq 1 20); do
   AUDIT=$(curl -s "$BASE_URL/api/v1/admin/audit/events?aggregate_id=$WALLET_ID&limit=200" -H "X-Admin-Token: $ADMIN_TOKEN")
@@ -135,6 +164,7 @@ if [ "$NOTIF_COUNT" -ge 1 ]; then pass "notifications populated via Kafka consum
 FOREIGN=$(echo "$NOTIFS" | python3 -c "import json,sys; print(sum(n['user_id'] != '$USER_ID' for n in json.load(sys.stdin)['notifications']))")
 assert_eq "notifications contain only the caller's own" "0" "$FOREIGN"
 if echo "$NOTIFS" | grep -q "declined"; then pass "risk denial notified via outbox -> Kafka"; else fail "risk denial notified via outbox -> Kafka"; fi
+if echo "$NOTIFS" | grep -q "credited to your wallet"; then pass "top-up notified"; else fail "top-up notified"; fi
 
 REPORTS_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/v1/analytics/reports" -H "$AUTH")
 assert_eq "analytics reports endpoint returns 200" "200" "$REPORTS_CODE"

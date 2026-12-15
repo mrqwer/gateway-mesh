@@ -203,6 +203,32 @@ payments) - expect a short delay after the triggering action.
 ] }
 ```
 
+## Payments (card top-ups)
+
+Money enters wallets from cards through an external card processor (PSP;
+`psp-sim` locally). A top-up is asynchronous: `pending` → `completed` (PSP
+captured the money and the wallet was credited) or `failed`. `review`
+means the PSP reported a different amount than requested; it is never
+credited automatically.
+
+### `POST /api/v1/payments/topups`
+Auth + `Idempotency-Key` (strongly recommended: a retry with the same key
+never charges twice).
+```json
+{ "wallet_id": "...", "amount_cents": 2500, "card_token": "tok_visa" }
+// 202
+{ "id": "...", "wallet_id": "...", "amount_cents": 2500, "currency": "USD",
+  "status": "pending", "failure_reason": "", "created_at": "..." }
+// 503 if the PSP is unreachable: retry with the same Idempotency-Key
+```
+psp-sim test cards: `tok_decline` (card_declined), `tok_insufficient`
+(insufficient_funds), `tok_nowebhook` (succeeds, webhook never sent:
+settled by the reconciler), anything else succeeds.
+
+### `GET /api/v1/payments/{id}` / `GET /api/v1/payments`
+The caller's payment / last 50 payments. Poll the first until `status`
+is final; a notification is also sent.
+
 ## Risk (fraud checks)
 
 Every withdraw and transfer (including invoice payments, which withdraw from

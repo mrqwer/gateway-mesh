@@ -28,6 +28,7 @@ var defaultPorts = map[string][2]string{
 	"analytics-service":    {"50056", "8006"},
 	"risk-service":         {"50057", "8007"},
 	"audit-service":        {"50058", "8008"},
+	"payments-service":     {"50059", "8009"},
 }
 
 type Config struct {
@@ -116,6 +117,9 @@ func (c *Config) GRPCAddr() string { return ":" + c.GRPCPort }
 // Int reads a service-specific integer setting (one that only one service
 // uses and so does not deserve a Config field) with a fallback.
 func (c *Config) Int(key string, fallback int) int { return getInt(key, fallback) }
+
+// String is Int for strings.
+func (c *Config) String(key, fallback string) string { return getString(key, fallback) }
 
 // HTTPAddr returns the bindable ":<port>" address for the health/metrics listener.
 func (c *Config) HTTPAddr() string { return ":" + c.HTTPPort }

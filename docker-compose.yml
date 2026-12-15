@@ -220,6 +220,7 @@ services:
       analytics-service: {condition: service_started}
       risk-service: {condition: service_started}
       audit-service: {condition: service_started}
+      payments-service: {condition: service_started}
     healthcheck:
       <<: *healthcheck-defaults
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
@@ -314,6 +315,32 @@ services:
       - DATABASE_URL=postgres://postgres:password@pgbouncer:5432/audit_db?sslmode=disable
       - MIGRATE_DATABASE_URL=postgres://postgres:password@postgres:5432/audit_db?sslmode=disable
     depends_on: *db-kafka-deps
+
+  # Card top-ups through an external PSP (psp-sim locally): signed webhooks,
+  # saga to the wallet deposit, reconciliation for missed webhooks.
+  payments-service:
+    <<: *service-env
+    build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: payments}}
+    deploy: {replicas: "${PAYMENTS_REPLICAS:-2}"}
+    environment:
+      - DATABASE_URL=postgres://postgres:password@pgbouncer:5432/payments_db?sslmode=disable
+      - MIGRATE_DATABASE_URL=postgres://postgres:password@postgres:5432/payments_db?sslmode=disable
+      - PSP_URL=http://psp-sim:8090
+      - PSP_CALLBACK_URL=http://payments-service:8009/webhooks/psp
+      - PSP_WEBHOOK_SECRET=${PSP_WEBHOOK_SECRET:-dev-psp-webhook-secret}
+      - PAYMENTS_RECONCILE_AFTER_SECONDS=5
+    depends_on:
+      <<: *db-kafka-deps
+      wallet-service: {condition: service_started}
+      psp-sim: {condition: service_started}
+
+  # Stand-in for an external card processor; see cmd/psp-sim.
+  psp-sim:
+    build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: psp-sim}}
+    restart: unless-stopped
+    environment:
+      - PSP_WEBHOOK_SECRET=${PSP_WEBHOOK_SECRET:-dev-psp-webhook-secret}
+      - PSP_DUPLICATE_RATE=0.2
 
 volumes:
   postgres_data:
