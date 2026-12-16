@@ -346,13 +346,16 @@ notifications.
 ### `GET /api/v1/analytics/reports`
 ```json
 { "reports": [
-  { "id": "2026-09-20:revenue_cents", "type": "revenue_cents",
+  { "id": "2026-09-20:revenue_cents:USD", "type": "revenue_cents:USD",
     "data": "{\"date\":\"2026-09-20\",\"value_cents\":1500,\"count\":1}" }
 ] }
 ```
-Known metric names: `signups`, `revenue_cents`, `wallet_tx_deposit`,
-`wallet_tx_withdraw`, `wallet_tx_transfer_out` (transfers only count once, on the
-sender's side).
+Known metric names: `signups`, and per currency (`<name>:<CUR>`, amounts in
+that currency's minor units, never summed across currencies):
+`revenue_cents`, `wallet_tx_deposit`, `wallet_tx_withdraw`,
+`wallet_tx_transfer_out`, `wallet_tx_exchange_out` (two-legged movements
+count once, on the sending side). Names without a currency suffix are from
+events recorded before currency was carried.
 
 ### `GET /api/v1/analytics/reports/{id}`
 `id` is always a value copied from a `ListReports` response

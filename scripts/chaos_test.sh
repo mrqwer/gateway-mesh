@@ -185,5 +185,16 @@ NEW_EV=$((EVENTS1 - EVENTS0))
 [ "$NEW_EV" -ge "$NEW_TX" ] && pass "events: $NEW_TX ledger rows -> $NEW_EV analytics events (none lost)" \
   || fail "events: $NEW_TX ledger rows but only $NEW_EV analytics events - events were lost"
 
+# Cross-service books after every fault: payments, payouts, fx vs ledger.
+RECON=""
+for _ in $(seq 1 30); do # in-flight records settle within the reconcilers' period
+  RECON=$(curl -s -m 60 "$BASE_URL/api/v1/admin/recon" -H "X-Admin-Token: ${ADMIN_TOKEN:-dev-admin-token}")
+  [ "$(echo "$RECON" | python3 -c "import json,sys; print(len(json.load(sys.stdin)['discrepancies']))" 2>/dev/null)" = "0" ] && break
+  sleep 2
+done
+N=$(echo "$RECON" | python3 -c "import json,sys; print(len(json.load(sys.stdin)['discrepancies']))" 2>/dev/null)
+[ "$N" = "0" ] && pass "recon: payments, payouts, fx and balances agree with the ledger" \
+  || fail "recon: ${N:-?} discrepancies: $RECON"
+
 echo "=== chaos results: $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ]

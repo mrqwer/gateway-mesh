@@ -318,6 +318,8 @@ and Postgres wait events:
 | 11 | code review while adding fx | `Transfer` from a USD to a KZT wallet moved cents 1:1 ($100 arrived as 100 KZT) | transfers require equal currencies; conversion only through fx quotes |
 | 12 | attack: withdraw with `Idempotency-Key: fx:<quote id>`, then execute the quote | quote marked executed, **no conversion happened** (wallet replayed the 1-cent withdraw as "done") | client keys namespaced (`client:`), a replayed key must match the operation type and amount; recon later flagged the damaged quote by id |
 | 13 | code review | billing passed the client's key to the wallet debit: a retried payment without `Idempotency-Key` could charge twice | billing derives `invoice:<id>` itself |
+| 14 | 80 concurrent deposits, 4 per Idempotency-Key | money correct, but **59 of 80 callers got 500** for a request that succeeded | both requests missed the key before locking; the second hit the unique index → wallet rows locked before the key lookup: 80/80 `200`, one ledger row per key |
+| 15 | code review after fx | analytics summed USD cents and KZT tiyn into one `wallet_tx_deposit` | wallet events carry the currency; money metrics are `<name>:<CUR>` |
 
 Chaos (`make chaos`, final config): SIGKILL of a wallet or user replica, graceful
 stop of a gateway, Redis down, Kafka down 30 s — **100% of probe requests

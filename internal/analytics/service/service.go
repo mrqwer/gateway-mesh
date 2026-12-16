@@ -41,16 +41,26 @@ func (s *AnalyticsService) HandleEvent(ctx context.Context, env events.Envelope)
 		if err := json.Unmarshal(env.Data, &p); err != nil {
 			return eventbus.Permanent(fmt.Errorf("decode billing.invoice_paid payload: %w", err))
 		}
-		return s.repo.RecordEvent(ctx, env.ID, env.Timestamp, "revenue_cents", p.AmountCents, 1)
+		return s.repo.RecordEvent(ctx, env.ID, env.Timestamp, perCurrency("revenue_cents", p.Currency), p.AmountCents, 1)
 
 	case events.TypeWalletTxCompleted:
 		var p events.WalletTxCompletedPayload
 		if err := json.Unmarshal(env.Data, &p); err != nil {
 			return eventbus.Permanent(fmt.Errorf("decode wallet.transaction_completed payload: %w", err))
 		}
-		return s.repo.RecordEvent(ctx, env.ID, env.Timestamp, "wallet_tx_"+p.Type, p.AmountCents, 1)
+		return s.repo.RecordEvent(ctx, env.ID, env.Timestamp, perCurrency("wallet_tx_"+p.Type, p.Currency), p.AmountCents, 1)
 
 	default:
 		return nil
 	}
+}
+
+// perCurrency keys money metrics by currency: summing USD cents with KZT
+// tiyn is meaningless. Events from before currency was carried keep the
+// bare name.
+func perCurrency(metric, currency string) string {
+	if currency == "" {
+		return metric
+	}
+	return metric + ":" + currency
 }

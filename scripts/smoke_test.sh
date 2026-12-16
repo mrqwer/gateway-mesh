@@ -228,6 +228,9 @@ if echo "$NOTIFS" | grep -q "returned to your wallet"; then pass "payout reversa
 
 REPORTS_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/v1/analytics/reports" -H "$AUTH")
 assert_eq "analytics reports endpoint returns 200" "200" "$REPORTS_CODE"
+REPORTS=$(curl -s "$BASE_URL/api/v1/analytics/reports" -H "$AUTH")
+if echo "$REPORTS" | grep -q 'wallet_tx_deposit:USD' && echo "$REPORTS" | grep -q 'wallet_tx_exchange_out:USD'; then
+  pass "analytics keeps currencies apart"; else fail "analytics keeps currencies apart"; fi
 
 echo "=== results: $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ]

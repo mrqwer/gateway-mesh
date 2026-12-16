@@ -67,8 +67,9 @@ type UserRegisteredPayload struct {
 type WalletTxCompletedPayload struct {
 	WalletID      string `json:"wallet_id"`
 	UserID        string `json:"user_id"`
-	Type          string `json:"type"` // deposit | withdraw | transfer
+	Type          string `json:"type"` // deposit | withdraw | transfer_out | exchange_out
 	AmountCents   int64  `json:"amount_cents"`
+	Currency      string `json:"currency"`
 	BalanceCents  int64  `json:"balance_cents"`
 	TransactionID string `json:"transaction_id"`
 }
