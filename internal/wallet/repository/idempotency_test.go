@@ -76,4 +76,26 @@ func TestIdempotencyKeyCannotBeReplayedAsAnotherOperation(t *testing.T) {
 	if w.BalanceCents != 4999 {
 		t.Fatalf("balance %d, want 4999 (only the one real withdraw)", w.BalanceCents)
 	}
+
+	// Concurrent requests with one key: every caller gets the same
+	// transaction, none an error, and the money moves once.
+	const n = 8
+	ids, errs := make(chan string, n), make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func() {
+			tx, err := r.Deposit(ctx, kzt.ID, 300, "concurrent")
+			ids <- tx.ID
+			errs <- err
+		}()
+	}
+	seen := map[string]bool{}
+	for i := 0; i < n; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent replay failed: %v", err)
+		}
+		seen[<-ids] = true
+	}
+	if k, _ := r.GetByID(ctx, kzt.ID); len(seen) != 1 || k.BalanceCents != 300 {
+		t.Fatalf("%d distinct transactions, balance %d; want 1 and 300", len(seen), k.BalanceCents)
+	}
 }

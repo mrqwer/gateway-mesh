@@ -26,6 +26,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -139,6 +140,9 @@ func (r *WalletRepository) Deposit(ctx context.Context, walletID string, amountC
 	}
 	defer func() { _ = dbtx.Rollback(ctx) }()
 
+	if err := lockForReplay(ctx, dbtx, idemKey, walletID); err != nil {
+		return Transaction{}, err
+	}
 	if existing, ok, err := findExistingTx(ctx, dbtx, walletID, idemKey, "deposit", amountCents); err != nil {
 		return Transaction{}, err
 	} else if ok {
@@ -172,6 +176,9 @@ func (r *WalletRepository) Withdraw(ctx context.Context, walletID string, amount
 	}
 	defer func() { _ = dbtx.Rollback(ctx) }()
 
+	if err := lockForReplay(ctx, dbtx, idemKey, walletID); err != nil {
+		return Transaction{}, err
+	}
 	if existing, ok, err := findExistingTx(ctx, dbtx, walletID, idemKey, "withdraw", amountCents); err != nil {
 		return Transaction{}, err
 	} else if ok {
@@ -240,6 +247,9 @@ func (r *WalletRepository) move(ctx context.Context, fromWalletID, toWalletID st
 	}
 	defer func() { _ = dbtx.Rollback(ctx) }()
 
+	if err := lockForReplay(ctx, dbtx, idemKey, fromWalletID, toWalletID); err != nil {
+		return Transaction{}, err
+	}
 	if existing, ok, err := findExistingTx(ctx, dbtx, fromWalletID, idemKey, kind+"_out", amountOut); err != nil {
 		return Transaction{}, err
 	} else if ok {
@@ -361,6 +371,29 @@ func currentBalance(ctx context.Context, dbtx pgx.Tx, walletID string) (int64, e
 	return balance, nil
 }
 
+// lockForReplay takes the wallet row locks before the idempotency lookup,
+// so a concurrent request with the same key waits for the first one and
+// then sees its ledger row (returning its result) instead of both missing
+// it and the second failing on the unique index. Locks in id order, like
+// lockAndAdjust, so it cannot deadlock with it.
+func lockForReplay(ctx context.Context, dbtx pgx.Tx, idemKey string, walletIDs ...string) error {
+	if idemKey == "" {
+		return nil
+	}
+	sort.Strings(walletIDs)
+	for _, id := range walletIDs {
+		var one int
+		err := dbtx.QueryRow(ctx, `SELECT 1 FROM wallets WHERE id = $1 FOR UPDATE`, id).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("lock wallet: %w", err)
+		}
+	}
+	return nil
+}
+
 // findExistingTx returns the earlier result of a replayed request. A key
 // that was used for another operation type or amount is an error, never a
 // silent "already done": otherwise a key chosen by one caller could make a
@@ -407,8 +440,15 @@ func insertLedgerRow(ctx context.Context, dbtx pgx.Tx, walletID, txType string, 
 }
 
 func enqueueTxEvent(ctx context.Context, dbtx pgx.Tx, t Transaction) error {
+	// Amounts are minor units of the wallet's currency: consumers must not
+	// add them up across currencies.
+	var currency string
+	if err := dbtx.QueryRow(ctx, `SELECT currency FROM wallets WHERE id = $1`, t.WalletID).Scan(&currency); err != nil {
+		return fmt.Errorf("wallet currency: %w", err)
+	}
 	return outbox.Enqueue(ctx, dbtx, eventSource, events.TypeWalletTxCompleted, t.WalletID, events.WalletTxCompletedPayload{
 		WalletID:      t.WalletID,
+		Currency:      currency,
 		Type:          t.Type,
 		AmountCents:   t.AmountCents,
 		BalanceCents:  t.BalanceAfterCents,
