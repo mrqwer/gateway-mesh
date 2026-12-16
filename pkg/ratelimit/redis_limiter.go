@@ -31,7 +31,7 @@ const checkBudget = 50 * time.Millisecond
 //go:embed token_bucket.lua
 var tokenBucketScript string
 
-// Limiter enforces a token bucket per key (client IP) with capacity
+// Limiter enforces a token bucket per key (user or client IP) with capacity
 // burstSize, refilling at rps tokens/second. The bucket state (current
 // tokens + last refill time) lives in one Redis hash per key; the whole
 // check-and-decrement happens in a single Lua script so concurrent

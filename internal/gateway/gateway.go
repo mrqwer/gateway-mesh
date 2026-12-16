@@ -79,7 +79,10 @@ func setupRouter(clients *handlers.ServiceClients, logger *zap.Logger, metrics *
 	router.Use(metrics.GinMiddleware())
 	router.Use(middleware.GinLogger(logger))
 	router.Use(middleware.CORS(cfg.AllowedOrigins))
-	router.Use(limiter.GinMiddleware(logger))
+	// Per user once authenticated (users behind one NAT/CGNAT no longer
+	// share a bucket), per IP where there is no user yet.
+	byIP := limiter.GinMiddleware(logger, ratelimit.ByIP)
+	byUser := limiter.GinMiddleware(logger, ratelimit.ByKey("userID"))
 
 	router.GET("/health", func(c *gin.Context) {
 		c.JSON(200, gin.H{"status": "OK", "service": "gateway"})
@@ -89,6 +92,7 @@ func setupRouter(clients *handlers.ServiceClients, logger *zap.Logger, metrics *
 	api := router.Group("/api/v1")
 	{
 		public := api.Group("/auth")
+		public.Use(byIP)
 		{
 			public.POST("/register", handlers.RegisterUser(clients))
 			public.POST("/login", handlers.LoginUser(clients))
@@ -96,7 +100,7 @@ func setupRouter(clients *handlers.ServiceClients, logger *zap.Logger, metrics *
 		}
 
 		protected := api.Group("/")
-		protected.Use(middleware.JWTAuth(cfg.JWTSecret))
+		protected.Use(middleware.JWTAuth(cfg.JWTSecret), byUser)
 		{
 			protected.GET("/users/me", handlers.GetMyProfile(clients))
 
@@ -136,7 +140,7 @@ func setupRouter(clients *handlers.ServiceClients, logger *zap.Logger, metrics *
 		}
 
 		admin := api.Group("/admin")
-		admin.Use(handlers.AdminToken(cfg.AdminToken))
+		admin.Use(byIP, handlers.AdminToken(cfg.AdminToken))
 		{
 			admin.POST("/risk/blocks", handlers.BlockUser(clients))
 			admin.DELETE("/risk/blocks/:user_id", handlers.UnblockUser(clients))
