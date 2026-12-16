@@ -35,7 +35,7 @@ directly from outside the mesh — see `docs/ARCHITECTURE.md` §2.
 | 403 | `PERMISSION_DENIED` | valid token, but not the owner of this resource |
 | 404 | `NOT_FOUND` | resource does not exist |
 | 409 | `ALREADY_EXISTS` \| `FAILED_PRECONDITION` | duplicate resource, or a state conflict (insufficient funds, invoice not open) |
-| 429 | `RATE_LIMITED` | per-IP token bucket exhausted (`pkg/ratelimit`) |
+| 429 | `RATE_LIMIT_EXCEEDED` | token bucket exhausted (`pkg/ratelimit`): per user on authenticated routes, per IP on `/auth` and `/admin` |
 | 500 | `INTERNAL` | unexpected server error — message is always generic, never the raw cause (see `pkg/apperr`) |
 | 502/503/504 | `UPSTREAM_UNAVAILABLE` \| `UPSTREAM_TIMEOUT` | a downstream service is down or the circuit breaker is open |
 

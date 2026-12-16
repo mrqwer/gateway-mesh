@@ -259,11 +259,10 @@ an oversight — each has a documented "if this needed to be bigger" path:
 |---|---|---|
 | Vendored Go dependencies (`vendor/`) | This build environment's Go module proxy resolution was unreliable (see `docs/GOLANG_GUIDE.md` §"Toolchain networking"); vendoring makes `docker build` hermetic regardless of registry availability — a real practice in regulated/air-gapped shops | Drop `-mod=vendor`, rely on `go.sum` + a reliable proxy |
 | No Alertmanager / paging | No real notification channel to route to in a demo | Wire `alert_rules.yml` into an Alertmanager + a receiver (Slack webhook, PagerDuty) |
-| Notification list isn't per-user filtered at the gateway | `proto/notification/notification.proto`'s `ListNotifications` doesn't carry a `user_id` field | Add the field, regenerate, filter in the repository query — same pattern already used for `billing.ListInvoices` |
 | No mTLS between services | Internal network is trusted within the docker-compose/k8s cluster boundary for this scope | Consul Connect or a service mesh (Istio/Linkerd) sidecar-injects mTLS without application code changes |
 | Consul kept as the discovery mechanism in Kubernetes manifests, not replaced by k8s-native DNS | Changing discovery would mean changing every service's client code; out of scope for infra-only k8s work | Migrate `pkg/registry`/`pkg/resilience.DiscoverAndDial` to resolve k8s DNS Service names instead, drop Consul |
 | Single-broker Kafka (KRaft, replication factor 1) | A laptop/CI-scale demo doesn't need multi-broker durability guarantees | 3+ brokers, replication factor 3, `min.insync.replicas` tuned for the durability target |
-| Rate limiting is IP-based, not per-user/per-tenant | Simpler to reason about at the edge before auth runs | Key the Redis token bucket by `user_id` post-auth for authenticated routes, keep IP-based for the public auth endpoints |
+| Rate limits are one flat rate per user (authenticated routes) or per IP (`/auth`, `/admin`), no tenants or plans | One knob (`RATE_LIMIT_RPS`/`BURST`) is enough without paying customers | Bucket key `tenant:<id>` with per-plan rates looked up at auth time; separate stricter buckets for money-moving routes |
 
 See `docs/OPERATIONS.md` for the capacity-planning math behind "how would this scale
 to millions of requests," and `docs/SYSTEM_DESIGN.md` for how every pattern above

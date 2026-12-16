@@ -161,10 +161,9 @@ failures (database down) never go to the DLQ: the consumer retries in place
 and the incident shows as consumer lag.
 
 **Symptom: 429 rate-limited responses under normal-looking traffic**
-1. `pkg/ratelimit` is per-client-IP. If many real users share one IP (corporate
-   NAT, a mobile carrier's CGNAT), they share one bucket — this is the classic
-   trade-off of IP-based limiting. See `docs/ARCHITECTURE.md` §11 for the
-   per-user-post-auth upgrade path.
+1. Authenticated routes are limited per user, so one user's 429s are that
+   user's own traffic (a retry loop in a client?). `/auth/*` and `/admin/*`
+   are per IP: many logins from one corporate NAT/CGNAT share a bucket there.
 2. Check `RATE_LIMIT_RPS` / `RATE_LIMIT_BURST` env vars are set as intended for the
    environment — a lower value is appropriate for a public demo than for internal
    load testing.
