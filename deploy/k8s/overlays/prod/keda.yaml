@@ -1,0 +1,67 @@
+# Event consumers scale on what actually measures their health - consumer
+# lag on domain-events - not CPU: a consumer stuck behind a slow database
+# shows low CPU and a growing backlog. maxReplicaCount stops at the
+# partition count (48): further pods would sit idle in the group.
+# Needs KEDA installed; replaces the base CPU HPAs (deleted in
+# kustomization.yaml, two autoscalers on one Deployment fight).
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: notification-service
+  namespace: gateway-mesh
+spec:
+  scaleTargetRef: {name: notification-service}
+  minReplicaCount: 2
+  maxReplicaCount: 48
+  pollingInterval: 15
+  cooldownPeriod: 300
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: kafka-0.kafka:9092,kafka-1.kafka:9092,kafka-2.kafka:9092
+        consumerGroup: notification-service
+        topic: domain-events
+        lagThreshold: "1000" # events of backlog per pod
+        offsetResetPolicy: earliest
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: analytics-service
+  namespace: gateway-mesh
+spec:
+  scaleTargetRef: {name: analytics-service}
+  minReplicaCount: 2
+  maxReplicaCount: 48
+  pollingInterval: 15
+  cooldownPeriod: 300
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: kafka-0.kafka:9092,kafka-1.kafka:9092,kafka-2.kafka:9092
+        consumerGroup: analytics-service
+        topic: domain-events
+        lagThreshold: "1000" # events of backlog per pod
+        offsetResetPolicy: earliest
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: audit-service
+  namespace: gateway-mesh
+spec:
+  scaleTargetRef: {name: audit-service}
+  minReplicaCount: 2
+    # The hash chain serializes appends (one global lock), so more pods
+    # do not append faster; batching does. Extra pods only add failover.
+  maxReplicaCount: 4
+  pollingInterval: 15
+  cooldownPeriod: 300
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: kafka-0.kafka:9092,kafka-1.kafka:9092,kafka-2.kafka:9092
+        consumerGroup: audit-service
+        topic: domain-events
+        lagThreshold: "1000" # events of backlog per pod
+        offsetResetPolicy: earliest

@@ -1,0 +1,17 @@
+# 48 partitions: the ceiling on consumers per group. Sized for growth
+# because adding partitions later remaps keys (see kafka-init-job.yaml).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kafka-init
+  namespace: gateway-mesh
+spec:
+  template:
+    spec:
+      containers:
+        - name: kafka-init
+          env:
+            - {name: PARTITIONS, value: "48"}
+            - {name: REPLICATION_FACTOR, value: "3"}
+            - {name: MIN_INSYNC, value: "2"}
+

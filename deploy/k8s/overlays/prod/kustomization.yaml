@@ -5,6 +5,11 @@ namespace: gateway-mesh
 
 resources:
   - ../../base
+  - priorityclass.yaml
+  - kafka-pdb.yaml
+  - postgres-ha.yaml
+  - keda.yaml
+  - networkpolicies.yaml
 
 # Prod: base replica counts/HPA ranges are already sized for real traffic
 # (see deploy/k8s/README.md); this overlay adds the headroom base
@@ -31,3 +36,98 @@ patches:
       - op: replace
         path: /spec/rules/0/host
         value: REPLACE_ME.your-real-domain.example
+
+  # ---- data stores: replicated, zone-spread (see each file) ----
+  - path: kafka-statefulset-patch.yaml
+  - path: kafka-init-patch.yaml
+  - path: postgres-statefulset-delete.yaml
+  # Apps and PgBouncer keep talking to "postgres": it now names the
+  # cluster's read-write service, which always follows the current primary.
+  - target: {kind: Service, name: postgres}
+    patch: |
+      - op: replace
+        path: /spec
+        value:
+          type: ExternalName
+          externalName: postgres-ha-rw.gateway-mesh.svc.cluster.local
+
+  # ---- every Deployment: one replica per zone first, then per node ----
+  # matchLabelKeys spreads each Deployment's own pods (per app name).
+  - target: {kind: Deployment}
+    patch: |
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: topology.kubernetes.io/zone
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector: {matchExpressions: [{key: app.kubernetes.io/name, operator: Exists}]}
+            matchLabelKeys: [app.kubernetes.io/name]
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector: {matchExpressions: [{key: app.kubernetes.io/name, operator: Exists}]}
+            matchLabelKeys: [app.kubernetes.io/name]
+
+  # ---- scheduling priority: money first ----
+  - target: {kind: Deployment, name: "(gateway|auth|user|wallet|billing|risk|payments|fx|cards)-service|pgbouncer|redis|consul"}
+    patch: |
+      - op: add
+        path: /spec/template/spec/priorityClassName
+        value: money-path
+  - target: {kind: Deployment, name: "(notification|analytics|audit|recon)-service"}
+    patch: |
+      - op: add
+        path: /spec/template/spec/priorityClassName
+        value: async-workers
+
+  # ---- money-path autoscaling: never fewer than one pod per zone ----
+  - target: {kind: HorizontalPodAutoscaler, name: "(gateway|auth|user|wallet|billing|risk|payments|fx|cards)-service"}
+    patch: |
+      - op: replace
+        path: /spec/minReplicas
+        value: 3
+  # ponytail: wallet stops at what one Postgres primary absorbs; past
+  # that, shard wallet_db (docs/ARCHITECTURE.md, scaling plan).
+  - target: {kind: HorizontalPodAutoscaler, name: "(gateway|wallet)-service"}
+    patch: |
+      - op: replace
+        path: /spec/maxReplicas
+        value: 40
+  - target: {kind: HorizontalPodAutoscaler, name: "(auth|user|billing|risk|payments|fx)-service"}
+    patch: |
+      - op: replace
+        path: /spec/maxReplicas
+        value: 12
+
+  # ---- consumers scale on Kafka lag (keda.yaml) instead of CPU ----
+  - target: {kind: HorizontalPodAutoscaler, name: "(notification|analytics|audit)-service"}
+    patch: |
+      $patch: delete
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: ignored
+
+  # ---- clients bootstrap from all three brokers ----
+  - target: {kind: ConfigMap, name: app-config}
+    patch: |
+      - op: replace
+        path: /data/KAFKA_BROKERS
+        value: "kafka-0.kafka:9092,kafka-1.kafka:9092,kafka-2.kafka:9092"
+
+  # ---- recon reads the standbys, never the primary ----
+  - target: {kind: Deployment, name: recon-service}
+    patch: |
+      - op: replace
+        path: /spec/template/spec/containers/0/env/1/value
+        value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres-ha-ro:5432/wallet_db?sslmode=require"
+      - op: replace
+        path: /spec/template/spec/containers/0/env/2/value
+        value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres-ha-ro:5432/payments_db?sslmode=require"
+      - op: replace
+        path: /spec/template/spec/containers/0/env/3/value
+        value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres-ha-ro:5432/fx_db?sslmode=require"
+      - op: replace
+        path: /spec/template/spec/containers/0/env/4/value
+        value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres-ha-ro:5432/cards_db?sslmode=require"

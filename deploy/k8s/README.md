@@ -11,15 +11,14 @@ base/                  every resource, sane defaults for a small cluster
                          deploy/postgres/ content (see kustomization.yaml's
                          comment for why they're copies, not references)
 overlays/dev/           single replica everywhere, debug logging
-overlays/prod/          headroom on the two hot-path services, real ingress
-                         host required
+overlays/prod/          the production topology (next section)
 ```
 
 ## Apply it
 
 ```bash
-# build all 7 app images first (kustomize doesn't build images):
-for svc in gateway auth user wallet billing notification analytics; do
+# build the app images first (kustomize doesn't build images):
+for svc in gateway auth user wallet billing notification analytics risk audit payments fx recon cards; do
   docker build -f Dockerfile.service --build-arg SERVICE_NAME=$svc \
     -t gateway-mesh-${svc}-service:latest .
 done
@@ -79,6 +78,23 @@ replicas than partitions in one Kafka consumer group just sit idle, a classic
 scaling gotcha worth knowing (see `docs/OPERATIONS.md` §6). If you raise the
 partition count, raise these HPAs' `maxReplicas` to match.
 
+## The prod overlay
+
+| Concern | What prod runs | Why |
+|---|---|---|
+| Kafka | 3 KRaft brokers (each also a controller), RF 3, `min.insync.replicas` 2, 48 partitions, zone-spread, PDB `maxUnavailable: 1` | With `acks=all` producers, losing one broker or zone loses no acknowledged event and stays writable. The same setup is tested locally: `make docker-up-kafka-ha && make chaos-kafka` kills a broker under 300 rps (0 of ~9,900 events lost) |
+| Postgres | CloudNativePG: 1 primary + 2 standbys across zones, synchronous replication to 1 standby, WAL on its own volume, WAL archive + daily base backup to S3 (30 days) | A COMMIT returns only once a standby has it: failover loses no confirmed payment (RPO 0), the operator promotes automatically. PITR undoes operator mistakes. `postgres` becomes an ExternalName for `postgres-ha-rw`, so apps and PgBouncer are unchanged |
+| Reporting reads | recon reads `postgres-ha-ro` (standbys only) | Reconciliation scans everything and must not load the primary. It waits for the standby to replay the owners' WAL position before reading the ledger (`internal/recon`), so replica lag cannot fake a discrepancy |
+| Event consumers | KEDA `ScaledObject`s on consumer-group lag (notification, analytics up to 48 = partitions; audit up to 4) instead of CPU HPAs | A consumer stuck behind a slow database has low CPU and a growing backlog: lag is the signal. Audit appends to one hash chain, so it scales by batching, not pods |
+| Money-path services | HPA min 3 (one per zone), gateway/wallet up to 40; every Deployment spread by zone then node; PriorityClass `money-path` above `async-workers` | A zone outage leaves capacity; under node pressure analytics is evicted before wallet |
+| Network | Default-deny ingress, then one NetworkPolicy per workload listing exactly its callers (from the `dial()` calls in `cmd/*/main.go`); public traffic only via the ingress controller to gateway, PSP webhooks and card network | PCI-DSS style segmentation: a compromised analytics pod cannot open a connection to wallet or Postgres |
+
+The cluster needs: the CloudNativePG operator (`cnpg-system`), KEDA (`keda`),
+ingress-nginx (`ingress-nginx`), and a CNI that enforces NetworkPolicy
+(Calico, Cilium). `make k8s-validate` checks both overlays, including the
+CRDs, against their schemas; that is all a laptop can check: the prod
+overlay has not run on a real multi-zone cluster.
+
 ## What's deliberately simplified here vs. a real production cluster
 
 Every line below has a reason, not an oversight — cross-reference
@@ -94,17 +110,11 @@ Every line below has a reason, not an oversight — cross-reference
   generate/inject this from a secrets manager (Vault, AWS/GCP Secrets
   Manager) or a GitOps-friendly encrypted-at-rest tool (Sealed Secrets,
   External Secrets Operator, SOPS), never a plaintext committed file.
-- **Single-instance Postgres and single-broker Kafka** — no read replicas,
-  no multi-broker replication. Matches `docker-compose.yml`'s scope
-  deliberately; `docs/OPERATIONS.md` §5 covers what actually changes to
-  scale each of these for real.
-- **No NetworkPolicies** — every pod in the namespace can currently reach
-  every other pod. A real cluster would restrict this (e.g., only
-  `gateway-service` should be reachable from outside the mesh's own pods;
-  only `billing-service` should be able to reach `wallet-service`'s gRPC
-  port) — a natural next addition once this is running for real, deliberately
-  left out here to keep the manifest set's first version focused and
-  reviewable.
+- **Base and dev run single-instance Postgres and Kafka** — prod replaces
+  both (above). One Postgres primary still takes every wallet write: the
+  next ceiling is sharding wallet_db (`docs/ARCHITECTURE.md`).
+- **NetworkPolicies cover ingress only** (prod). Egress is open: the next
+  layer pins payments to the PSP's addresses and cards to the network's.
 - **Ingress has no TLS wired up** — see `base/ingress.yaml`'s comment; a real
   deployment adds cert-manager + a `ClusterIssuer` and a `tls:` block.
 - **Grafana's admin credential reuses the JWT secret** (`base/grafana.yaml`)

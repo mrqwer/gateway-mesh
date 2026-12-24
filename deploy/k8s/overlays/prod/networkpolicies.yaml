@@ -1,0 +1,291 @@
+# PCI-style segmentation: nothing reaches a pod unless listed here.
+# Default deny for every pod in the namespace, then one policy per
+# workload naming exactly who calls it (the dial() calls in cmd/*/main.go).
+# Needs a CNI that enforces NetworkPolicy (Calico, Cilium, ...).
+# ponytail: ingress only. Restricting egress (payments -> the PSP's
+# addresses only, cards -> the network only) is the next layer.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: gateway-mesh
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# Platform: Prometheus scrapes every pod, Consul health-checks them.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-platform-to-all
+  namespace: gateway-mesh
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [prometheus, consul]}
+---
+# Everything registers in Consul and sends traces to Jaeger.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-namespace-to-consul-jaeger
+  namespace: gateway-mesh
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/name, operator: In, values: [consul, jaeger]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+---
+# Public traffic enters only through the ingress controller: the API,
+# PSP webhooks (payments :8009) and card network messages (cards :8012).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-controller
+  namespace: gateway-mesh
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/name, operator: In, values: [gateway-service, payments-service, cards-service]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-auth-service
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: auth-service}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [gateway-service]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-user-service
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: user-service}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [gateway-service, auth-service]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-wallet-service
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: wallet-service}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [gateway-service, billing-service, payments-service, fx-service, cards-service]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-billing-service
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: billing-service}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [gateway-service]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-notification-service
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: notification-service}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [gateway-service]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-analytics-service
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: analytics-service}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [gateway-service]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-risk-service
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: risk-service}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [gateway-service, wallet-service]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-audit-service
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: audit-service}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [gateway-service]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-payments-service
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: payments-service}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [gateway-service]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-fx-service
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: fx-service}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [gateway-service]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-recon-service
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: recon-service}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [gateway-service]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-cards-service
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: cards-service}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [gateway-service]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-pgbouncer
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: pgbouncer}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [analytics-service, audit-service, billing-service, cards-service, fx-service, notification-service, payments-service, risk-service, user-service, wallet-service]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-redis
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: redis}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [gateway-service, risk-service]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-kafka
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: kafka}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [gateway-service, auth-service, user-service, wallet-service, billing-service, notification-service, analytics-service, risk-service, audit-service, payments-service, fx-service, recon-service, cards-service, kafka]}
+        - podSelector: {matchLabels: {batch.kubernetes.io/job-name: kafka-init}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: keda}} # lag-based autoscaling
+---
+# Postgres pods (CloudNativePG): PgBouncer, migrations from every service
+# (they bypass PgBouncer), recon's read-only queries, replication between
+# the instances and the operator.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-postgres
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {cnpg.io/cluster: postgres-ha}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [pgbouncer, recon-service, analytics-service, audit-service, billing-service, cards-service, fx-service, notification-service, payments-service, risk-service, user-service, wallet-service]}
+        - podSelector: {matchLabels: {cnpg.io/cluster: postgres-ha}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cnpg-system}}

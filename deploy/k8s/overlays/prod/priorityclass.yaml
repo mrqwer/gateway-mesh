@@ -1,0 +1,17 @@
+# Under node pressure the scheduler evicts lower priorities first. Losing
+# analytics for a while is fine; losing the path money moves on is not.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: money-path
+value: 100000
+globalDefault: false
+description: "Moves or decides money: gateway, wallet, risk, payments, cards, fx, billing, auth and their data stores."
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: async-workers
+value: 1000
+globalDefault: false
+description: "Event consumers and reporting that can lag and catch up: notification, analytics, audit, recon."

@@ -1,0 +1,9 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: kafka
+  namespace: gateway-mesh
+spec:
+  maxUnavailable: 1 # never take 2 of 3 replicas of a partition down
+  selector:
+    matchLabels: {app.kubernetes.io/name: kafka}

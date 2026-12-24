@@ -67,7 +67,11 @@ chaos:
 
 # ---- Kubernetes manifests: render every overlay and schema-check it (no cluster needed) ----
 KUSTOMIZE := docker run --rm -v $(CURDIR)/deploy/k8s:/k8s registry.k8s.io/kustomize/kustomize:v5.4.3
-KUBECONFORM := docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7 -summary -strict -
+# CRDs (CloudNativePG, KEDA) are validated against the community schema
+# catalog, not skipped.
+KUBECONFORM := docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7 -summary -strict \
+	-schema-location default \
+	-schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -
 k8s-validate:
 	@for o in dev prod; do echo "  -> overlays/$$o"; $(KUSTOMIZE) build /k8s/overlays/$$o | $(KUBECONFORM) || exit 1; done
 

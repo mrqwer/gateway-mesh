@@ -1,0 +1,40 @@
+# 3 brokers, every one also a KRaft controller. Replication factor 3 with
+# min.insync.replicas 2 and acks=all producers: one broker (or one zone)
+# can be lost with no acknowledged event lost and the topic still
+# writable. Verified locally by scripts/kafka_chaos_test.sh.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+  namespace: gateway-mesh
+spec:
+  replicas: 3
+  podManagementPolicy: Parallel # a quorum needs its voters up together
+  template:
+    spec:
+      priorityClassName: money-path
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector: {matchLabels: {app.kubernetes.io/name: kafka}}
+      containers:
+        - name: kafka
+          env:
+            - {name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "0@kafka-0.kafka:9093,1@kafka-1.kafka:9093,2@kafka-2.kafka:9093"}
+            - {name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "3"}
+            - {name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR, value: "3"}
+            - {name: KAFKA_DEFAULT_REPLICATION_FACTOR, value: "3"}
+            - {name: KAFKA_MIN_INSYNC_REPLICAS, value: "2"}
+            - {name: KAFKA_HEAP_OPTS, value: "-Xmx2g -Xms2g"}
+          resources:
+            requests: {cpu: "2", memory: 4Gi}
+            limits: {cpu: "4", memory: 4Gi}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 500Gi

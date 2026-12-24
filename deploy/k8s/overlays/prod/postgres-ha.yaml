@@ -1,0 +1,80 @@
+# Postgres as a CloudNativePG cluster instead of the base single pod:
+# one primary and two standbys spread across zones, with synchronous
+# replication to at least one standby. A COMMIT returns only once a
+# standby has the WAL, so a failover loses no confirmed payment (RPO 0);
+# the operator promotes a standby automatically (RTO tens of seconds).
+# Continuous WAL archiving + daily base backups to object storage give
+# point-in-time recovery (an operator mistake at 14:02 is undone by
+# restoring to 14:01).
+#
+# Needs the CloudNativePG operator installed in the cluster.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres-ha
+  namespace: gateway-mesh
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:15
+  primaryUpdateStrategy: unsupervised
+  minSyncReplicas: 1
+  maxSyncReplicas: 1
+  enableSuperuserAccess: true # services create their own database on first boot
+  superuserSecret: {name: postgres-superuser}
+  postgresql:
+    parameters:
+      max_connections: "500"
+      shared_buffers: 4GB
+      wal_compression: "on"
+  storage:
+    size: 500Gi
+  walStorage:
+    size: 100Gi # WAL on its own volume: commit latency is fsync of WAL
+  resources:
+    requests: {cpu: "4", memory: 16Gi}
+    limits: {cpu: "8", memory: 16Gi}
+  affinity:
+    topologyKey: topology.kubernetes.io/zone
+    podAntiAffinityType: required
+  priorityClassName: money-path
+  monitoring:
+    enablePodMonitor: true
+  backup:
+    retentionPolicy: 30d
+    barmanObjectStore:
+      destinationPath: s3://REPLACE_ME-postgres-backups/gateway-mesh
+      s3Credentials:
+        accessKeyId: {name: postgres-backup-s3, key: ACCESS_KEY_ID}
+        secretAccessKey: {name: postgres-backup-s3, key: SECRET_ACCESS_KEY}
+      wal:
+        compression: gzip
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: postgres-ha-daily
+  namespace: gateway-mesh
+spec:
+  schedule: "0 0 3 * * *" # 03:00 every day (seconds field first)
+  cluster: {name: postgres-ha}
+  backupOwnerReference: self
+  target: prefer-standby
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-superuser
+  namespace: gateway-mesh
+type: kubernetes.io/basic-auth
+stringData:
+  username: postgres
+  password: "REPLACE_ME_same_as_app-secrets_POSTGRES_PASSWORD"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-backup-s3
+  namespace: gateway-mesh
+stringData:
+  ACCESS_KEY_ID: "REPLACE_ME"
+  SECRET_ACCESS_KEY: "REPLACE_ME"

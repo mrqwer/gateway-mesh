@@ -1,14 +1,11 @@
-# One-shot topic provisioning, same as docker-compose's kafka-init
-# service. Kubernetes has no native "depends_on: service completed
-# successfully" the way Compose does, so this is NOT wired as a hard
-# blocker in front of the app Deployments below - apply it first
-# (`kubectl apply -k` applies in the order kustomization.yaml lists
-# resources, and this file is listed before the app services), but if a
-# service pod starts before the topic exists, that's a soft failure: event
-# publish attempts log a warning and the request they're part of still
-# succeeds (see internal/*/service - publishing is deliberately
-# best-effort, never blocking the caller), and the next publish attempt
-# after this Job completes succeeds normally. No pod restart needed.
+# One-shot topic provisioning, same as docker-compose's kafka-init.
+# Kubernetes has no "depends_on: completed", and none is needed: services
+# write events to their transactional outbox, and the relay keeps retrying
+# until the topic exists - nothing is lost or blocked meanwhile.
+# Partitions bound consumer parallelism (one consumer per partition per
+# group); the prod overlay raises them. Never shrink, and grow rarely:
+# adding partitions remaps keys, so per-aggregate ordering only holds for
+# events published after the change.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -22,11 +19,17 @@ spec:
       containers:
         - name: kafka-init
           image: apache/kafka:3.9.0
+          env:
+            - {name: PARTITIONS, value: "3"}
+            - {name: REPLICATION_FACTOR, value: "1"}
+            - {name: MIN_INSYNC, value: "1"}
           command: ["/bin/bash", "-c"]
           args:
             - |
               /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
-                --create --if-not-exists --topic domain-events --partitions 3 --replication-factor 1
+                --create --if-not-exists --topic domain-events --partitions "$PARTITIONS" \
+                --replication-factor "$REPLICATION_FACTOR" --config min.insync.replicas="$MIN_INSYNC"
               # dead letters: events a consumer can never process (see pkg/eventbus)
               /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
-                --create --if-not-exists --topic domain-events.dlq --partitions 1 --replication-factor 1 --config retention.ms=2592000000
+                --create --if-not-exists --topic domain-events.dlq --partitions 1 \
+                --replication-factor "$REPLICATION_FACTOR" --config min.insync.replicas="$MIN_INSYNC" --config retention.ms=2592000000
