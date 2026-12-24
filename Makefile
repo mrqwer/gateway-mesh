@@ -3,7 +3,7 @@ SERVICES := gateway auth user wallet billing notification analytics risk audit p
 PROTO_SERVICES := auth user wallet billing notification analytics risk audit payments fx recon cards
 
 .PHONY: build $(addprefix run-,$(SERVICES)) proto test test-unit test-e2e lint \
-	docker-up docker-up-highload docker-down docker-build docker-logs clean load-test load-test-highload chaos k8s-validate tools
+	docker-up docker-up-highload docker-down docker-build docker-logs clean load-test load-test-highload chaos chaos-kafka docker-up-kafka-ha k8s-validate tools
 
 # ---- Build ----
 build:
@@ -83,6 +83,14 @@ docker-up:
 # Scale any tier the same way, e.g. `WALLET_REPLICAS=6 make docker-up-highload`.
 docker-up-highload:
 	RATE_LIMIT_RPS=1000000 RATE_LIMIT_BURST=1000000 docker compose up -d --build
+
+# Kafka as a 3-broker cluster (RF 3, min.insync.replicas 2).
+docker-up-kafka-ha:
+	RATE_LIMIT_RPS=1000000 RATE_LIMIT_BURST=1000000 docker compose -f docker-compose.yml -f docker-compose.kafka-ha.yml up -d --build
+
+# Kill a Kafka broker under load: no acknowledged event may be lost.
+chaos-kafka:
+	bash scripts/kafka_chaos_test.sh
 
 docker-down:
 	docker compose down -v

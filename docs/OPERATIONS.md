@@ -322,6 +322,7 @@ and Postgres wait events:
 | 17 | 20 concurrent withdraws, 10 fail with insufficient funds | **every** user on that gateway got `503` for 10 s | the breaker counted business errors ("no") as dependency failures → only infrastructure codes count |
 | 18 | `docker compose pause wallet-service` | `500` after 8 s | retry returned a bare context error → mapped to `504` (outcome unknown, retry with the same key) |
 | 19 | audit-service stopped while 600 RPS of traffic ran, then restarted | catch-up at ~368 events/s: one advisory-locked, fsync'd transaction per event | `RunBatch` + `HandleBatch`: up to 500 events per transaction, one lock and one fsync. 22,875-event backlog drained in ~3 s (>7,000 events/s), chain verifies |
+| 20 | Kafka as 3 brokers (RF 3, min.insync 2, acks=all), the partition-0 leader killed under 300 rps (`make chaos-kafka`) | first two runs passed without the broker ever dying: `docker compose kill kafka-2` without the override file names no service, and the error went to /dev/null | the test now asserts the fault happened (container down, leadership moved). Real result: leader 2 -> 3, ISR 3 -> 2, 0 of 9,888 events lost, 100% of client requests OK; same with the bootstrap broker killed. A chaos test that does not check its fault proves nothing |
 
 Chaos (`make chaos`, final config): SIGKILL of a wallet or user replica, graceful
 stop of a gateway, Redis down, Kafka down 30 s — **100% of probe requests
