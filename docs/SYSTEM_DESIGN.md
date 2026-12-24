@@ -136,9 +136,15 @@ redesign — but it reopens the exact consistency question §4 already answered 
 a transfer between two wallets on *different shards* can no longer use one Postgres
 transaction's row locking (`docs/ARCHITECTURE.md` §5's fixed lock-ordering rule),
 and needs the same saga treatment billing→wallet already uses, just one level
-lower. Recognizing that "shard the hot store" and "distributed transaction problem"
-are the same problem wearing two names is exactly the kind of connection a strong
-system design answer draws explicitly.
+lower. "Shard the hot store" and "distributed transaction problem" are the same
+problem under two names.
+
+That is now built (`internal/wallet/shard`, `docs/ARCHITECTURE.md` §5a): 4096
+logical shards by hash of `user_id`, the logical shard written into every wallet
+and hold id (UUIDv8), contiguous ranges of logical shards per physical database.
+All of a user's wallets share a shard, so exchanges stay local; a P2P transfer
+across shards is a two-step transfer through a `system:transit` account, credited
+idempotently and reconciled per transfer.
 
 ## 6. Event-driven architecture: Kafka fan-out vs. synchronous calls
 

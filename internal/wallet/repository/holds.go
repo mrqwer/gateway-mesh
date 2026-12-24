@@ -37,7 +37,9 @@ func scanHold(row pgx.Row) (Hold, error) {
 // CreateHold reserves amountCents of the wallet's available balance until
 // expiresAt. Idempotent per (wallet, key): a retried authorization returns
 // the same hold.
-func (r *WalletRepository) CreateHold(ctx context.Context, walletID string, amountCents int64, idemKey string, expiresAt time.Time) (Hold, error) {
+// CreateHold reserves money. id is chosen by the caller (it carries the
+// shard); empty lets the database pick one.
+func (r *WalletRepository) CreateHold(ctx context.Context, id, walletID string, amountCents int64, idemKey string, expiresAt time.Time) (Hold, error) {
 	return inTx(ctx, r, func(tx pgx.Tx) (Hold, error) {
 		var balance, held int64
 		err := tx.QueryRow(ctx, `SELECT balance_cents, held_cents FROM wallets WHERE id = $1 FOR UPDATE`, walletID).Scan(&balance, &held)
@@ -61,8 +63,9 @@ func (r *WalletRepository) CreateHold(ctx context.Context, walletID string, amou
 			return Hold{}, ErrInsufficientFunds
 		}
 		h, err := scanHold(tx.QueryRow(ctx,
-			`INSERT INTO holds (wallet_id, amount_cents, status, idempotency_key, expires_at)
-			 VALUES ($1, $2, 'pending', $3, $4) RETURNING `+holdColumns, walletID, amountCents, idemKey, expiresAt))
+			`INSERT INTO holds (id, wallet_id, amount_cents, status, idempotency_key, expires_at)
+			 VALUES (coalesce(nullif($5, '')::uuid, gen_random_uuid()), $1, $2, 'pending', $3, $4) RETURNING `+holdColumns,
+			walletID, amountCents, idemKey, expiresAt, id))
 		if err != nil {
 			return Hold{}, fmt.Errorf("insert hold: %w", err)
 		}

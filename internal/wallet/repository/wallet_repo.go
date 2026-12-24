@@ -88,12 +88,15 @@ func NewWalletRepository(pool *pgxpool.Pool) *WalletRepository {
 	return &WalletRepository{pool: pool}
 }
 
-func (r *WalletRepository) Create(ctx context.Context, userID, currency string) (Wallet, error) {
+// Create inserts a wallet. id is chosen by the caller (it carries the
+// shard, see internal/wallet/shard); empty lets the database pick a v4 id
+// (legacy cell).
+func (r *WalletRepository) Create(ctx context.Context, id, userID, currency string) (Wallet, error) {
 	var w Wallet
 	err := r.pool.QueryRow(ctx,
-		`INSERT INTO wallets (user_id, currency, balance_cents) VALUES ($1, $2, 0)
+		`INSERT INTO wallets (id, user_id, currency, balance_cents) VALUES (coalesce(nullif($1, '')::uuid, gen_random_uuid()), $2, $3, 0)
 		 RETURNING id, user_id, currency, balance_cents, held_cents`,
-		userID, currency,
+		id, userID, currency,
 	).Scan(&w.ID, &w.UserID, &w.Currency, &w.BalanceCents, &w.HeldCents)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -417,6 +420,8 @@ func counterAccount(idemKey, currency string) string {
 		return "system:billing_revenue:" + currency
 	case "card-capture":
 		return "system:card_settlement:" + currency
+	case "transit":
+		return "system:transit:" + currency
 	}
 	return "system:external:" + currency
 }

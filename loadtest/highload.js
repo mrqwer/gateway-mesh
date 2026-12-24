@@ -35,6 +35,8 @@ const MIX = [
   ['deposit', 20],
   ['withdraw', 7],
   ['invoice_pay', 5],
+  // P2P to a random user: with 2 wallet shards about half cross shards.
+  ['transfer', 5],
   ['login', 3],
 ];
 const MIX_TOTAL = MIX.reduce((s, [, w]) => s + w, 0);
@@ -139,6 +141,14 @@ export default function (data) {
         { headers: auth(u.token, { 'Idempotency-Key': key }), tags: { name: 'withdraw' } });
       check(res, { 'withdraw 200': (r) => r.status === 200 });
       break;
+    case 'transfer': {
+      const to = data.users[Math.floor(Math.random() * data.users.length)];
+      if (to.walletId === u.walletId) break;
+      res = http.post(`${BASE_URL}/api/v1/wallets/${u.walletId}/transfer`, JSON.stringify({ to_wallet_id: to.walletId, amount_cents: 25 }),
+        { headers: auth(u.token, { 'Idempotency-Key': key }), tags: { name: 'transfer' } });
+      check(res, { 'transfer 200': (r) => r.status === 200 });
+      break;
+    }
     case 'invoice_pay': {
       const inv = http.post(`${BASE_URL}/api/v1/billing/invoices`,
         JSON.stringify({ amount_cents: 75, currency: 'USD', description: 'highload' }),

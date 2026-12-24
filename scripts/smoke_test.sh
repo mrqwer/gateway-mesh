@@ -241,7 +241,10 @@ curl -s -o /dev/null -X POST "$BASE_URL/api/v1/cards/$CARD_ID/freeze" -H "$CAUTH
 assert_eq "frozen card declined" "card_frozen" "$(buy 100 5812 clear 0 | jget "['decline_reason']")"
 curl -s -o /dev/null -X POST "$BASE_URL/api/v1/cards/$CARD_ID/unfreeze" -H "$CAUTH"
 LATE=$(buy 6000 5712 none 0 | jget "['id']")
-docker compose exec -T postgres psql -U postgres -d wallet_db -qc "UPDATE holds SET expires_at = now() WHERE idempotency_key = 'card-auth:$LATE'" >/dev/null
+# The hold is on whichever wallet shard the user hashes to: try each.
+for shard_db in wallet_db wallet_db_1; do
+  docker compose exec -T postgres psql -U postgres -d "$shard_db" -qc "UPDATE holds SET expires_at = now() WHERE idempotency_key = 'card-auth:$LATE'" >/dev/null 2>&1 || true
+done
 sleep 7
 assert_eq "expired hold gives the money back" "0" "$(cwallet held_cents)"
 curl -s -o /dev/null -X POST "$BASE_URL/api/v1/wallets/$CW/withdraw" -H "$CAUTH" -H 'Content-Type: application/json' -d '{"amount_cents":5000}'

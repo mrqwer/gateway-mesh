@@ -341,7 +341,9 @@ sum, and ledger rows written during the run == events processed by analytics
   host, or distributed k6) before reading any number above ~3k rps.
 - **Postgres HA + read replica**: balance reads (45% of the mix) share the write
   pool today; routing them to a replica takes them off the fsync queue.
-- **Shard wallet_db** by wallet ID once one primary's WAL is the ceiling.
+- **Wallet shards**: the code shards (`internal/wallet/shard`; the stand runs 2).
+  Growing N needs the range move described in `docs/ARCHITECTURE.md` §5a, which
+  is not automated yet.
 
 ## 6. Scaling checklist (practical, not exhaustive)
 

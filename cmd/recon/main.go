@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -34,10 +35,21 @@ func main() {
 		return pool
 	}
 	src := recon.Sources{
-		Wallet:   connect("WALLET_DATABASE_URL"),
+		Wallets:  []*pgxpool.Pool{connect("WALLET_DATABASE_URL")},
 		Payments: connect("PAYMENTS_DATABASE_URL"),
 		Fx:       connect("FX_DATABASE_URL"),
 		Cards:    connect("CARDS_DATABASE_URL"),
+	}
+	// Further wallet shards, in shard order (WALLET_SHARD_URLS of wallet).
+	for _, u := range strings.Split(svc.Config.String("WALLET_SHARD_URLS", ""), ",") {
+		if u = strings.TrimSpace(u); u != "" {
+			pool, err := db.Connect(ctx, u, 2)
+			if err != nil {
+				log.Fatalf("wallet shard: %v", err)
+			}
+			pools = append(pools, pool)
+			src.Wallets = append(src.Wallets, pool)
+		}
 	}
 	r := recon.New(src, svc.Metrics.Registerer(), svc.Logger)
 	reconpb.RegisterReconServiceServer(svc.GRPCServer, r)

@@ -15,11 +15,11 @@ func TestIdempotencyKeyCannotBeReplayedAsAnotherOperation(t *testing.T) {
 	r := NewWalletRepository(pool)
 
 	user := uuid.NewString()
-	usd, err := r.Create(ctx, user, "USD")
+	usd, err := r.Create(ctx, "", user, "USD")
 	if err != nil {
 		t.Fatal(err)
 	}
-	kzt, err := r.Create(ctx, user, "KZT")
+	kzt, err := r.Create(ctx, "", user, "KZT")
 	if err != nil {
 		t.Fatal(err)
 	}

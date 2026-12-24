@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -32,7 +33,8 @@ import (
 )
 
 type Sources struct {
-	Wallet, Payments, Fx, Cards *pgxpool.Pool
+	Payments, Fx, Cards *pgxpool.Pool
+	Wallets             []*pgxpool.Pool // every wallet shard
 }
 
 type Service struct {
@@ -128,20 +130,66 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 		return nil, fmt.Errorf("cards: %w", err)
 	}
 
-	wallet, err := s.src.Wallet.Acquire(ctx)
+	// Cross-shard transfers: the sender's outgoing_transfers row is the
+	// owner, the receiver shard's transit: credit the ledger. Delivered
+	// only counts if delivered before the cutoff (the credit commits
+	// first, so it is older than the cutoff too); pending longer than five
+	// minutes is stuck and expects its credit.
+	trExp, trFlight := map[string]int64{}, map[string]bool{}
+	for i, w := range s.src.Wallets {
+		exp, flight, err := expectations(ctx, w,
+			`SELECT id::text, CASE WHEN status = 'delivered' AND delivered_at < '`+cutoff.UTC().Format(time.RFC3339Nano)+`'::timestamptz THEN 'delivered'
+			                       WHEN status = 'pending' AND created_at < now() - interval '5 minutes' THEN 'stuck' ELSE 'pending' END,
+			        amount_cents FROM outgoing_transfers`,
+			map[string]bool{"delivered": true, "stuck": true}, map[string]bool{"pending": true}, &lsns)
+		if err != nil {
+			return nil, fmt.Errorf("transit shard %d: %w", i, err)
+		}
+		maps.Copy(trExp, exp)
+		maps.Copy(trFlight, flight)
+	}
+
+	rep := &reconpb.Report{RanAt: cutoff.UTC().Format(time.RFC3339), Checked: map[string]int64{
+		"topups": int64(len(topExp) + len(topFlight)), "payouts": int64(len(poExp) + len(poFlight)), "fx": int64(len(fxExp) + len(fxFlight)),
+		"cards": int64(len(cardExp) + len(cardFlight)), "transit": int64(len(trExp) + len(trFlight)),
+	}}
+	add := func(check string, ms []Mismatch) {
+		for _, m := range ms {
+			rep.Discrepancies = append(rep.Discrepancies, &reconpb.Discrepancy{Check: check, Id: m.ID, ExpectedCents: m.Expected, ActualCents: m.Actual})
+		}
+	}
+	topAct, poAct, fxAct, cardAct, trAct := map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
+	for i, w := range s.src.Wallets {
+		if err := s.walletShard(ctx, w, lsns, cutoff, rep, add, topAct, poAct, fxAct, cardAct, trAct); err != nil {
+			return nil, fmt.Errorf("wallet shard %d: %w", i, err)
+		}
+	}
+	add("topups", Diff(topExp, topAct, topFlight))
+	add("payouts", Diff(poExp, poAct, poFlight))
+	add("fx", Diff(fxExp, fxAct, fxFlight))
+	add("cards", Diff(cardExp, cardAct, cardFlight))
+	add("transit", Diff(trExp, trAct, trFlight))
+	return rep, nil
+}
+
+// walletShard reads one wallet shard: its ledger rows that owners expect
+// (into the act maps) and the checks local to the shard.
+func (s *Service) walletShard(ctx context.Context, pool *pgxpool.Pool, lsns []string, cutoff time.Time, rep *reconpb.Report,
+	add func(string, []Mismatch), topAct, poAct, fxAct, cardAct, trAct map[string]int64) error {
+	wallet, err := pool.Acquire(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("wallet: %w", err)
+		return err
 	}
 	defer wallet.Release()
 	if err := caughtUp(ctx, wallet, lsns); err != nil {
-		return nil, err
+		return err
 	}
 
-	topAct, poAct, fxAct, cardAct := map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
 	rows, _ := wallet.Query(ctx,
 		`SELECT idempotency_key, type, amount_cents FROM wallet_transactions
 		 WHERE created_at < $1 AND (idempotency_key LIKE 'payment:%' OR idempotency_key LIKE 'payout:%'
 		    OR idempotency_key LIKE 'payout-reversal:%' OR idempotency_key LIKE 'card-capture:%'
+		    OR idempotency_key LIKE 'transit:%'
 		    OR (idempotency_key LIKE 'fx:%' AND type = 'exchange_out'))`, cutoff)
 	var key, typ string
 	var amount int64
@@ -158,26 +206,14 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 			fxAct[id] += amount
 		case "card-capture":
 			cardAct[id] += amount
+		case "transit":
+			trAct[id] += amount
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("ledger: %w", err)
+		return fmt.Errorf("ledger: %w", err)
 	}
-
-	rep := &reconpb.Report{RanAt: cutoff.UTC().Format(time.RFC3339), Checked: map[string]int64{
-		"topups": int64(len(topExp) + len(topFlight)), "payouts": int64(len(poExp) + len(poFlight)), "fx": int64(len(fxExp) + len(fxFlight)),
-		"cards": int64(len(cardExp) + len(cardFlight)),
-	}}
-	add := func(check string, ms []Mismatch) {
-		for _, m := range ms {
-			rep.Discrepancies = append(rep.Discrepancies, &reconpb.Discrepancy{Check: check, Id: m.ID, ExpectedCents: m.Expected, ActualCents: m.Actual})
-		}
-	}
-	add("topups", Diff(topExp, topAct, topFlight))
-	add("payouts", Diff(poExp, poAct, poFlight))
-	add("fx", Diff(fxExp, fxAct, fxFlight))
-	add("cards", Diff(cardExp, cardAct, cardFlight))
 
 	// Inside wallet-service: every balance equals its own ledger (one
 	// snapshot, so no in-flight problem).
@@ -193,15 +229,17 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("balances: %w", err)
+		return fmt.Errorf("balances: %w", err)
 	}
 	if err := wallet.QueryRow(ctx, `SELECT count(*) FROM wallets`).Scan(&n); err != nil {
-		return nil, fmt.Errorf("balances: %w", err)
+		return fmt.Errorf("balances: %w", err)
 	}
-	rep.Checked["balances"] = n
+	rep.Checked["balances"] += n
 
 	// Double-entry: each wallet equals its account's entries, and all
 	// entries of a currency sum to zero (no money created or destroyed).
+	// Per shard: a cross-shard transfer is two journals, each balanced on
+	// its own shard through system:transit.
 	rows, _ = wallet.Query(ctx,
 		`SELECT w.id::text, coalesce(e.s, 0), w.balance_cents FROM wallets w
 		 LEFT JOIN (SELECT account, sum(amount_cents)::bigint s FROM ledger_entries
@@ -212,9 +250,9 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("ledger: %w", err)
+		return fmt.Errorf("ledger: %w", err)
 	}
-	rep.Checked["ledger"] = n
+	rep.Checked["ledger"] += n
 	rows, _ = wallet.Query(ctx, `SELECT currency, sum(amount_cents)::bigint FROM ledger_entries GROUP BY currency`)
 	var cur string
 	var total int64
@@ -226,7 +264,7 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("books: %w", err)
+		return fmt.Errorf("books: %w", err)
 	}
 
 	// Held amount on each wallet equals its pending holds.
@@ -240,10 +278,10 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("holds: %w", err)
+		return fmt.Errorf("holds: %w", err)
 	}
-	rep.Checked["holds"] = n
-	return rep, nil
+	rep.Checked["holds"] += n
+	return nil
 }
 
 // expectations reads (id, status, amount) rows: settled statuses expect

@@ -262,6 +262,11 @@ services:
       - DATABASE_URL=postgres://postgres:password@pgbouncer:5432/wallet_db?sslmode=disable
       - DB_MAX_CONNS=50 # client side of PgBouncer: cheap, so size for peak concurrency
       - MIGRATE_DATABASE_URL=postgres://postgres:password@postgres:5432/wallet_db?sslmode=disable
+      # Wallets are sharded (internal/wallet/shard): wallet_db is shard 0
+      # and the legacy cell, wallet_db_1 shard 1. On one Postgres here; in
+      # production each shard is its own cluster.
+      - WALLET_SHARD_URLS=postgres://postgres:password@pgbouncer:5432/wallet_db_1?sslmode=disable
+      - WALLET_SHARD_MIGRATE_URLS=postgres://postgres:password@postgres:5432/wallet_db_1?sslmode=disable
     depends_on:
       <<: *db-kafka-deps
       risk-service: {condition: service_started}
@@ -393,6 +398,7 @@ services:
     build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: recon}}
     environment:
       - WALLET_DATABASE_URL=postgres://postgres:password@pgbouncer:5432/wallet_db?sslmode=disable
+      - WALLET_SHARD_URLS=postgres://postgres:password@pgbouncer:5432/wallet_db_1?sslmode=disable
       - PAYMENTS_DATABASE_URL=postgres://postgres:password@pgbouncer:5432/payments_db?sslmode=disable
       - FX_DATABASE_URL=postgres://postgres:password@pgbouncer:5432/fx_db?sslmode=disable
       - CARDS_DATABASE_URL=postgres://postgres:password@pgbouncer:5432/cards_db?sslmode=disable

@@ -13,7 +13,7 @@ func TestHolds_AuthorizeCaptureExpire(t *testing.T) {
 	ctx := context.Background()
 	pool := testPool(t)
 	r := NewWalletRepository(pool)
-	w, _ := r.Create(ctx, uuid.NewString(), "USD")
+	w, _ := r.Create(ctx, "", uuid.NewString(), "USD")
 	if _, err := r.Deposit(ctx, w.ID, 10000, "seed"); err != nil {
 		t.Fatal(err)
 	}
@@ -21,11 +21,11 @@ func TestHolds_AuthorizeCaptureExpire(t *testing.T) {
 	get := func() Wallet { got, _ := r.GetByID(ctx, w.ID); return got }
 
 	// A hold reduces what can be spent, not the balance; retries are one hold.
-	h1, err := r.CreateHold(ctx, w.ID, 6000, "card-auth:a1", soon)
+	h1, err := r.CreateHold(ctx, "", w.ID, 6000, "card-auth:a1", soon)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again, _ := r.CreateHold(ctx, w.ID, 6000, "card-auth:a1", soon); again.ID != h1.ID {
+	if again, _ := r.CreateHold(ctx, "", w.ID, 6000, "card-auth:a1", soon); again.ID != h1.ID {
 		t.Fatal("retried authorization created a second hold")
 	}
 	if g := get(); g.BalanceCents != 10000 || g.AvailableCents() != 4000 {
@@ -34,7 +34,7 @@ func TestHolds_AuthorizeCaptureExpire(t *testing.T) {
 	if _, err := r.Withdraw(ctx, w.ID, 5000, "w1"); !errors.Is(err, ErrInsufficientFunds) {
 		t.Fatalf("withdraw spent held money: %v", err)
 	}
-	if _, err := r.CreateHold(ctx, w.ID, 5000, "card-auth:a2", soon); !errors.Is(err, ErrInsufficientFunds) {
+	if _, err := r.CreateHold(ctx, "", w.ID, 5000, "card-auth:a2", soon); !errors.Is(err, ErrInsufficientFunds) {
 		t.Fatalf("second hold over available: %v", err)
 	}
 
@@ -55,7 +55,7 @@ func TestHolds_AuthorizeCaptureExpire(t *testing.T) {
 
 	// Expired hold, money spent meanwhile, then the merchant captures late:
 	// the network capture is honored and the wallet goes negative.
-	h2, _ := r.CreateHold(ctx, w.ID, 5000, "card-auth:a3", time.Now().Add(-time.Second))
+	h2, _ := r.CreateHold(ctx, "", w.ID, 5000, "card-auth:a3", time.Now().Add(-time.Second))
 	if n, err := r.ExpireHolds(ctx, 10); err != nil || n != 1 {
 		t.Fatalf("expired %d: %v", n, err)
 	}

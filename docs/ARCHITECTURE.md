@@ -137,6 +137,32 @@ This was exercised for real, not just designed on paper: `scripts/smoke_test.sh`
 replays a deposit with the same idempotency key and asserts the same transaction ID
 comes back; it also asserts an over-withdraw returns 409, not a corrupted balance.
 
+## 5a. Wallet shards (cells)
+
+One Postgres primary takes every wallet write: past what one WAL can flush, adding
+pods does nothing. Wallets are spread over physical databases (`internal/wallet/shard`):
+
+| Piece | Choice | Why |
+|---|---|---|
+| Placement | 4096 logical shards, `fnv32(user_id) % 4096`; a user's later wallets join the first one's shard | Every exchange between a user's own wallets stays one local transaction |
+| Routing | The logical shard is in the id: wallet and hold ids are UUIDv8 with it in the top 12 bits | No lookup table or directory service on the hot path; any pod routes any id |
+| Physical map | Contiguous ranges: `physical = logical * N / 4096` | Going from N to M databases moves whole ranges, nothing is rehashed |
+| Legacy | UUIDv4 ids (created before sharding) live in shard 0 | No backfill needed to turn sharding on |
+| Cross-shard P2P | Sender's shard: debit + journal into `system:transit:<CUR>` + `outgoing_transfers` row, one commit. Receiver's shard: credit from transit, idempotent by `transit:<transfer id>`; then the row is marked delivered. Immediate attempt, `DeliverLoop` retries | No distributed transaction (2PC blocks on a dead coordinator). Money is never in two places: in flight it sits in transit. The receiver is checked before the debit, so the transfer can only move forward |
+| Recon | Books balance per shard; `transit` check per transfer: delivered => credit present, pending > 5 min => flagged as stuck | Transit nets to zero over the shards once nothing is in flight |
+
+Each shard is a full wallet database (same migrations, own outbox relay). A shard
+plus the pods serving it is the unit for cell isolation: a broken shard stops
+the wallets on it, not the rest.
+
+Measured on the stand (2 shards in one Postgres, 300 rps target, 5% P2P to random
+users): 697 cross-shard transfers, none left pending, p99 32 ms for transfers,
+recon clean. A planted "delivered" row without its credit was flagged.
+
+Not automated yet: growing N is a manual procedure: copy the moving logical range to the
+new database (logical replication), stop writes to that range briefly, switch
+`WALLET_SHARD_URLS`. Automate it before the first real reshard.
+
 ## 6. Data ownership: database-per-service
 
 Each of the five stateful services (user, wallet, billing, notification, analytics)

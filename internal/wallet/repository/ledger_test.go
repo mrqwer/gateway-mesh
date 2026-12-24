@@ -2,56 +2,27 @@ package repository
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	migrations "github.com/mrqwer/gateway-mesh/migrations/wallet"
-	"github.com/mrqwer/gateway-mesh/pkg/db"
+	"github.com/mrqwer/gateway-mesh/internal/wallet/walletdbtest"
 )
 
 // testPool creates a throwaway migrated wallet database.
 // TEST_POSTGRES_URL=postgres://postgres:password@localhost:5432 (superuser)
-func testPool(t *testing.T) *pgxpool.Pool {
-	base := os.Getenv("TEST_POSTGRES_URL")
-	if base == "" {
-		t.Skip("TEST_POSTGRES_URL not set")
-	}
-	ctx := context.Background()
-	name := "wallet_test_" + uuid.NewString()[:8]
-	url := base + "/" + name + "?sslmode=disable"
-	t.Cleanup(func() {
-		if admin, err := pgx.Connect(ctx, base+"/postgres?sslmode=disable"); err == nil {
-			_, _ = admin.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
-			_ = admin.Close(ctx)
-		}
-	})
-	if err := db.EnsureDatabase(ctx, url); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrate(url, migrations.FS); err != nil {
-		t.Fatal(err)
-	}
-	pool, err := db.Connect(ctx, url, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
-}
+func testPool(t *testing.T) *pgxpool.Pool { return walletdbtest.Pool(t) }
 
 func TestDoubleEntry_BooksBalance(t *testing.T) {
 	ctx := context.Background()
 	pool := testPool(t)
 	r := NewWalletRepository(pool)
 	alice, bob := uuid.NewString(), uuid.NewString()
-	aUSD, _ := r.Create(ctx, alice, "USD")
-	aKZT, _ := r.Create(ctx, alice, "KZT")
-	bUSD, _ := r.Create(ctx, bob, "USD")
+	aUSD, _ := r.Create(ctx, "", alice, "USD")
+	aKZT, _ := r.Create(ctx, "", alice, "KZT")
+	bUSD, _ := r.Create(ctx, "", bob, "USD")
 
 	steps := []func() error{
 		func() error { _, err := r.Deposit(ctx, aUSD.ID, 10000, "payment:p1"); return err },
