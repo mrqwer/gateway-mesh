@@ -55,7 +55,13 @@ func BadRequest(msg string) error {
 // standardized error envelope and aborts the Gin context with the mapped
 // HTTP status.
 func Write(c *gin.Context, err error) {
-	st, _ := status.FromError(err)
+	st, ok := status.FromError(err)
+	if !ok {
+		// A bare context error (the request's deadline passed inside the
+		// retry loop) is a timeout - outcome unknown, retry with the same
+		// Idempotency-Key - not an internal error.
+		st = status.FromContextError(err)
+	}
 	mapping, known := grpcToHTTP[st.Code()]
 
 	body := Body{}

@@ -1,6 +1,8 @@
 package apperr
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +23,9 @@ func TestWrite_MapsKnownCodes(t *testing.T) {
 		wantCode   string
 	}{
 		{"not found", status.Error(codes.NotFound, "x"), http.StatusNotFound, "NOT_FOUND"},
+		// Retry gives up with the bare context error when the request's
+		// deadline passes: still a timeout (outcome unknown), not a 500.
+		{"bare deadline", fmt.Errorf("retry: %w", context.DeadlineExceeded), http.StatusGatewayTimeout, "UPSTREAM_TIMEOUT"},
 		{"already exists", status.Error(codes.AlreadyExists, "x"), http.StatusConflict, "ALREADY_EXISTS"},
 		{"invalid argument", status.Error(codes.InvalidArgument, "x"), http.StatusBadRequest, "INVALID_ARGUMENT"},
 		{"unauthenticated", status.Error(codes.Unauthenticated, "x"), http.StatusUnauthorized, "UNAUTHENTICATED"},
