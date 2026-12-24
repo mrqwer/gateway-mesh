@@ -20,6 +20,10 @@ services:
     ports:
       - "8500:8500"
     command: agent -server -bootstrap -ui -client=0.0.0.0
+    # Registrations are ephemeral (every service re-registers on start), so
+    # keep no state: a data dir that survives a week offline makes Consul
+    # refuse to start ("offline for more than server_rejoin_age_max 168h").
+    tmpfs: [/consul/data]
     healthcheck:
       <<: *healthcheck-defaults
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8500/v1/status/leader"]
