@@ -17,7 +17,11 @@
 //  4. Every mutation accepts an idempotency key; replaying the same key
 //     against the same wallet returns the original result instead of
 //     applying the change twice - required for safe client-side retries.
-//  5. The wallet.transaction_completed event is written to the outbox in
+//  5. Every movement also posts a double-entry journal (ledger_entries):
+//     signed entries summing to zero per currency, the other side being a
+//     system account (PSP clearing, billing revenue, FX liquidity). The
+//     database rejects an unbalanced journal at COMMIT.
+//  6. The wallet.transaction_completed event is written to the outbox in
 //     the same transaction (pkg/outbox), so a committed money movement can
 //     never be missing its event, and a rolled-back one never has one.
 package repository
@@ -27,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -149,13 +154,17 @@ func (r *WalletRepository) Deposit(ctx context.Context, walletID string, amountC
 		return existing, nil
 	}
 
-	newBalance, err := lockAndAdjust(ctx, dbtx, walletID, amountCents)
+	newBalance, currency, err := lockAndAdjust(ctx, dbtx, walletID, amountCents)
 	if err != nil {
 		return Transaction{}, err
 	}
 
 	record, err := insertLedgerRow(ctx, dbtx, walletID, "deposit", amountCents, newBalance, nil, idemKey)
 	if err != nil {
+		return Transaction{}, err
+	}
+	if err := postJournal(ctx, dbtx, record.ID, currency,
+		entry{walletAccount(walletID), amountCents}, entry{counterAccount(idemKey, currency), -amountCents}); err != nil {
 		return Transaction{}, err
 	}
 
@@ -185,13 +194,17 @@ func (r *WalletRepository) Withdraw(ctx context.Context, walletID string, amount
 		return existing, nil
 	}
 
-	newBalance, err := lockAndAdjust(ctx, dbtx, walletID, -amountCents)
+	newBalance, currency, err := lockAndAdjust(ctx, dbtx, walletID, -amountCents)
 	if err != nil {
 		return Transaction{}, err
 	}
 
 	record, err := insertLedgerRow(ctx, dbtx, walletID, "withdraw", amountCents, newBalance, nil, idemKey)
 	if err != nil {
+		return Transaction{}, err
+	}
+	if err := postJournal(ctx, dbtx, record.ID, currency,
+		entry{walletAccount(walletID), -amountCents}, entry{counterAccount(idemKey, currency), amountCents}); err != nil {
 		return Transaction{}, err
 	}
 
@@ -283,10 +296,10 @@ func (r *WalletRepository) move(ctx context.Context, fromWalletID, toWalletID st
 		firstID, secondID = toWalletID, fromWalletID
 		firstDelta, secondDelta = amountIn, -amountOut
 	}
-	if _, err := lockAndAdjust(ctx, dbtx, firstID, firstDelta); err != nil {
+	if _, _, err := lockAndAdjust(ctx, dbtx, firstID, firstDelta); err != nil {
 		return Transaction{}, err
 	}
-	if _, err := lockAndAdjust(ctx, dbtx, secondID, secondDelta); err != nil {
+	if _, _, err := lockAndAdjust(ctx, dbtx, secondID, secondDelta); err != nil {
 		return Transaction{}, err
 	}
 
@@ -305,6 +318,22 @@ func (r *WalletRepository) move(ctx context.Context, fromWalletID, toWalletID st
 		return Transaction{}, err
 	}
 	if _, err := insertLedgerRow(ctx, dbtx, toWalletID, kind+"_in", amountIn, toBalance, &fromWalletID, idemKey); err != nil {
+		return Transaction{}, err
+	}
+	if from.Currency == to.Currency {
+		err = postJournal(ctx, dbtx, outRecord.ID, from.Currency,
+			entry{walletAccount(fromWalletID), -amountOut}, entry{walletAccount(toWalletID), amountIn})
+	} else {
+		// A conversion is two balanced legs: the FX desk takes the source
+		// currency and pays out the target currency.
+		err = postJournal(ctx, dbtx, outRecord.ID, from.Currency,
+			entry{walletAccount(fromWalletID), -amountOut}, entry{"system:fx_liquidity:" + from.Currency, amountOut})
+		if err == nil {
+			err = postJournal(ctx, dbtx, outRecord.ID, to.Currency,
+				entry{"system:fx_liquidity:" + to.Currency, -amountIn}, entry{walletAccount(toWalletID), amountIn})
+		}
+	}
+	if err != nil {
 		return Transaction{}, err
 	}
 	if err := enqueueTxEvent(ctx, dbtx, outRecord); err != nil {
@@ -342,25 +371,67 @@ func (r *WalletRepository) ListTransactions(ctx context.Context, walletID string
 // negative) and persists the new balance, all still inside the caller's
 // transaction. Returns ErrInsufficientFunds if delta would take the
 // balance negative.
-func lockAndAdjust(ctx context.Context, dbtx pgx.Tx, walletID string, delta int64) (int64, error) {
+func lockAndAdjust(ctx context.Context, dbtx pgx.Tx, walletID string, delta int64) (int64, string, error) {
 	var current int64
-	err := dbtx.QueryRow(ctx, `SELECT balance_cents FROM wallets WHERE id = $1 FOR UPDATE`, walletID).Scan(&current)
+	var currency string
+	err := dbtx.QueryRow(ctx, `SELECT balance_cents, currency FROM wallets WHERE id = $1 FOR UPDATE`, walletID).Scan(&current, &currency)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return 0, ErrNotFound
+			return 0, "", ErrNotFound
 		}
-		return 0, fmt.Errorf("lock wallet: %w", err)
+		return 0, "", fmt.Errorf("lock wallet: %w", err)
 	}
 
 	newBalance := current + delta
 	if newBalance < 0 {
-		return 0, ErrInsufficientFunds
+		return 0, "", ErrInsufficientFunds
 	}
 
 	if _, err := dbtx.Exec(ctx, `UPDATE wallets SET balance_cents = $1 WHERE id = $2`, newBalance, walletID); err != nil {
-		return 0, fmt.Errorf("update balance: %w", err)
+		return 0, "", fmt.Errorf("update balance: %w", err)
 	}
-	return newBalance, nil
+	return newBalance, currency, nil
+}
+
+type entry struct {
+	account string
+	amount  int64
+}
+
+func walletAccount(id string) string { return "wallet:" + id }
+
+// counterAccount names the system account on the other side of a deposit
+// or withdrawal, from who asked for it (the idempotency key namespace).
+// ponytail: derived from the key prefix; an explicit "purpose" field on
+// the RPC is the upgrade once callers multiply.
+func counterAccount(idemKey, currency string) string {
+	prefix, _, _ := strings.Cut(idemKey, ":")
+	switch prefix {
+	case "payment", "payout", "payout-reversal":
+		return "system:psp_clearing:" + currency
+	case "invoice":
+		return "system:billing_revenue:" + currency
+	}
+	return "system:external:" + currency
+}
+
+// postJournal writes one balanced set of entries in one currency. The
+// deferred trigger re-checks the balance at COMMIT, so a bug here fails
+// the whole money movement instead of corrupting the books.
+func postJournal(ctx context.Context, dbtx pgx.Tx, journalID, currency string, entries ...entry) error {
+	accounts := make([]string, len(entries))
+	amounts := make([]int64, len(entries))
+	for i, e := range entries {
+		accounts[i], amounts[i] = e.account, e.amount
+	}
+	_, err := dbtx.Exec(ctx,
+		`INSERT INTO ledger_entries (journal_id, account, currency, amount_cents)
+		 SELECT $1, a, $2, v FROM unnest($3::text[], $4::bigint[]) AS t(a, v)`,
+		journalID, currency, accounts, amounts)
+	if err != nil {
+		return fmt.Errorf("post journal: %w", err)
+	}
+	return nil
 }
 
 func currentBalance(ctx context.Context, dbtx pgx.Tx, walletID string) (int64, error) {

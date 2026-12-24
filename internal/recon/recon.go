@@ -72,7 +72,7 @@ func (s *Service) Run(ctx context.Context, _ *reconpb.RunRequest) (*reconpb.Repo
 		s.logger.Error("reconciliation failed", zap.Error(err))
 		return nil, status.Error(codes.Internal, "reconciliation failed")
 	}
-	counts := map[string]int{"topups": 0, "payouts": 0, "fx": 0, "balances": 0}
+	counts := map[string]int{"topups": 0, "payouts": 0, "fx": 0, "balances": 0, "ledger": 0, "books": 0}
 	for _, d := range rep.Discrepancies {
 		counts[d.Check]++
 		s.logger.Error("recon discrepancy", zap.String("check", d.Check), zap.String("id", d.Id),
@@ -166,6 +166,35 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 		return nil, fmt.Errorf("balances: %w", err)
 	}
 	rep.Checked["balances"] = n
+
+	// Double-entry: each wallet equals its account's entries, and all
+	// entries of a currency sum to zero (no money created or destroyed).
+	rows, _ = s.src.Wallet.Query(ctx,
+		`SELECT w.id::text, coalesce(e.s, 0), w.balance_cents FROM wallets w
+		 LEFT JOIN (SELECT account, sum(amount_cents)::bigint s FROM ledger_entries
+		            WHERE account LIKE 'wallet:%' GROUP BY account) e ON e.account = 'wallet:' || w.id
+		 WHERE w.balance_cents <> coalesce(e.s, 0)`)
+	_, err = pgx.ForEachRow(rows, []any{&id, &ledger, &balance}, func() error {
+		add("ledger", []Mismatch{{ID: id, Expected: ledger, Actual: balance}})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("ledger: %w", err)
+	}
+	rep.Checked["ledger"] = n
+	rows, _ = s.src.Wallet.Query(ctx, `SELECT currency, sum(amount_cents)::bigint FROM ledger_entries GROUP BY currency`)
+	var cur string
+	var total int64
+	_, err = pgx.ForEachRow(rows, []any{&cur, &total}, func() error {
+		rep.Checked["books"]++
+		if total != 0 {
+			add("books", []Mismatch{{ID: cur, Expected: 0, Actual: total}})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("books: %w", err)
+	}
 	return rep, nil
 }
 

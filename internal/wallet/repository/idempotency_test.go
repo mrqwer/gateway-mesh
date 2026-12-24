@@ -3,42 +3,15 @@ package repository
 import (
 	"context"
 	"errors"
-	"os"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-
-	migrations "github.com/mrqwer/gateway-mesh/migrations/wallet"
-	"github.com/mrqwer/gateway-mesh/pkg/db"
 )
 
 // TEST_POSTGRES_URL=postgres://postgres:password@localhost:5432 (superuser)
 func TestIdempotencyKeyCannotBeReplayedAsAnotherOperation(t *testing.T) {
-	base := os.Getenv("TEST_POSTGRES_URL")
-	if base == "" {
-		t.Skip("TEST_POSTGRES_URL not set")
-	}
 	ctx := context.Background()
-	name := "wallet_test_" + uuid.NewString()[:8]
-	url := base + "/" + name + "?sslmode=disable"
-	t.Cleanup(func() {
-		if admin, err := pgx.Connect(ctx, base+"/postgres?sslmode=disable"); err == nil {
-			_, _ = admin.Exec(ctx, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
-			_ = admin.Close(ctx)
-		}
-	})
-	if err := db.EnsureDatabase(ctx, url); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrate(url, migrations.FS); err != nil {
-		t.Fatal(err)
-	}
-	pool, err := db.Connect(ctx, url, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := testPool(t)
 	r := NewWalletRepository(pool)
 
 	user := uuid.NewString()
