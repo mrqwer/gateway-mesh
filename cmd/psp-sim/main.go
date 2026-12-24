@@ -8,6 +8,8 @@
 // anything else -> succeeded. Payouts (POST /payouts): tok_payout_fail ->
 // failed (destination_closed), anything else -> succeeded.
 //
+// It also plays the card network for cards-service (network.go).
+//
 // ponytail: charges live in memory and are lost on restart; a simulator
 // does not need more.
 package main
@@ -16,7 +18,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/mrqwer/gateway-mesh/pkg/webhooksig"
 	"log"
 	"math/rand/v2"
 	"net/http"
@@ -26,6 +27,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/mrqwer/gateway-mesh/pkg/webhooksig"
 )
 
 type charge struct {
@@ -68,6 +71,12 @@ func main() {
 	mux.HandleFunc("POST /charges", p.create("charge"))
 	mux.HandleFunc("POST /payouts", p.create("payout"))
 	mux.HandleFunc("GET /charges", p.lookup)
+	if s := os.Getenv("CARD_NETWORK_SECRET"); s != "" {
+		n := &network{secret: []byte(s), issuerURL: envStr("CARDS_URL", "http://cards-service:8012"),
+			client: &http.Client{Timeout: 2 * time.Second}, duplicate: p.duplicate}
+		mux.HandleFunc("POST /network/purchases", n.purchase)
+		mux.HandleFunc("POST /network/clearings", n.clearing)
+	}
 	mux.HandleFunc("GET /payouts", p.lookup)
 	addr := ":" + envStr("PORT", "8090")
 	log.Printf("psp-sim listening on %s", addr)

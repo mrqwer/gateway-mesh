@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cards-service
+  namespace: gateway-mesh
+  labels:
+    app.kubernetes.io/name: cards-service
+    app.kubernetes.io/part-of: gateway-mesh
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cards-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cards-service
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8012"
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001}
+      containers:
+        - name: cards-service
+          image: gateway-mesh-cards-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {containerPort: 50062, name: grpc}
+            - {containerPort: 8012, name: http}
+          envFrom:
+            - configMapRef: {name: app-config}
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: app-secrets, key: POSTGRES_PASSWORD}}
+            - name: DATABASE_URL
+              value: "postgres://postgres:$(POSTGRES_PASSWORD)@pgbouncer:5432/cards_db?sslmode=disable"
+            # Migrations bypass PgBouncer (session-level advisory lock).
+            - name: MIGRATE_DATABASE_URL
+              value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres:5432/cards_db?sslmode=disable"
+            # prod: the card network (or processor) posts to /network/*;
+            # route it through the ingress to port 8012, mTLS in front.
+            - name: CARD_NETWORK_SECRET
+              valueFrom: {secretKeyRef: {name: app-secrets, key: CARD_NETWORK_SECRET}}
+            - {name: CARDS_HOLD_TTL_SECONDS, value: "604800"}
+            - {name: CARDS_BLOCKED_MCC, value: "7995"}
+          readinessProbe:
+            httpGet: {path: /health, port: 8012}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: 8012}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 96Mi}
+            limits: {cpu: 500m, memory: 192Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cards-service
+  namespace: gateway-mesh
+spec:
+  selector:
+    app.kubernetes.io/name: cards-service
+  ports:
+    - {name: grpc, port: 50062, targetPort: 50062}
+    - {name: http, port: 8012, targetPort: 8012}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cards-service
+  namespace: gateway-mesh
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: cards-service}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: cards-service
+  namespace: gateway-mesh
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: cards-service}
+  # Authorizations are latency-bound (the network times out in ~2 s), so
+  # scale on CPU early and keep two replicas warm.
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource: {name: cpu, target: {type: Utilization, averageUtilization: 70}}

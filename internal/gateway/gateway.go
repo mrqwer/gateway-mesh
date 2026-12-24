@@ -134,6 +134,12 @@ func setupRouter(clients *handlers.ServiceClients, logger *zap.Logger, metrics *
 			protected.POST("/fx/quotes", handlers.CreateFxQuote(clients))
 			protected.POST("/fx/quotes/:id/execute", handlers.ExecuteFxQuote(clients))
 
+			protected.POST("/cards", handlers.IssueCard(clients))
+			protected.GET("/cards", handlers.ListCards(clients))
+			protected.POST("/cards/:id/freeze", handlers.SetCardFrozen(clients, true))
+			protected.POST("/cards/:id/unfreeze", handlers.SetCardFrozen(clients, false))
+			protected.GET("/cards/:id/authorizations", handlers.ListCardAuthorizations(clients))
+
 			protected.POST("/payouts", handlers.CreatePayout(clients))
 			protected.GET("/payouts", handlers.ListPayouts(clients))
 			protected.GET("/payouts/:id", handlers.GetPayout(clients))

@@ -91,6 +91,17 @@ func (s *NotificationService) HandleEvent(ctx context.Context, env events.Envelo
 		}
 		return s.notify(ctx, p.UserID, "email", msg, env.ID)
 
+	case events.TypeCardAuthApproved, events.TypeCardAuthDeclined:
+		var p events.CardAuthPayload
+		if err := json.Unmarshal(env.Data, &p); err != nil {
+			return eventbus.Permanent(fmt.Errorf("decode %s payload: %w", env.Type, err))
+		}
+		msg := fmt.Sprintf("Card payment of %.2f %s at %s.", float64(p.AmountCents)/100, p.Currency, p.Merchant)
+		if env.Type == events.TypeCardAuthDeclined {
+			msg = fmt.Sprintf("Card payment of %.2f %s at %s was declined (%s).", float64(p.AmountCents)/100, p.Currency, p.Merchant, p.DeclineReason)
+		}
+		return s.notify(ctx, p.UserID, "push", msg, env.ID)
+
 	default:
 		return nil // not interesting to this consumer
 	}

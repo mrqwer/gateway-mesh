@@ -92,3 +92,10 @@ scrape_configs:
         type: A
         port: 8011
         refresh_interval: 5s
+
+  - job_name: cards-service
+    dns_sd_configs:
+      - names: ["cards-service"]
+        type: A
+        port: 8012
+        refresh_interval: 5s

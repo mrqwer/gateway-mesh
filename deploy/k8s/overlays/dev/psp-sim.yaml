@@ -22,6 +22,9 @@ spec:
           env:
             - name: PSP_WEBHOOK_SECRET
               valueFrom: {secretKeyRef: {name: app-secrets, key: PSP_WEBHOOK_SECRET}}
+            - name: CARD_NETWORK_SECRET
+              valueFrom: {secretKeyRef: {name: app-secrets, key: CARD_NETWORK_SECRET}}
+            - {name: CARDS_URL, value: "http://cards-service:8012"}
           readinessProbe:
             httpGet: {path: /health, port: 8090}
           resources:

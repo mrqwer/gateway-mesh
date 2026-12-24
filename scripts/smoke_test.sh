@@ -210,6 +210,50 @@ VERIFY=$(curl -s "$BASE_URL/api/v1/admin/audit/verify" -H "X-Admin-Token: $ADMIN
 assert_eq "audit chain verifies" "True" "$(echo "$VERIFY" | jget "['ok']")"
 assert_eq "audit verify needs admin token" "403" "$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/v1/admin/audit/verify")"
 
+echo "--- cards: authorization holds, clearing, network messages ---"
+# A fresh user: the card checks count their own risk velocity.
+CEMAIL="smokecard-$RANDOM@example.com"
+curl -s -o /dev/null -X POST "$BASE_URL/api/v1/auth/register" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"Card Test\",\"email\":\"$CEMAIL\",\"password\":\"smoketestpass1\"}"
+CAUTH="Authorization: Bearer $(curl -s -X POST "$BASE_URL/api/v1/auth/login" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$CEMAIL\",\"password\":\"smoketestpass1\"}" | jget "['access_token']")"
+CW=$(curl -s -X POST "$BASE_URL/api/v1/wallets" -H "$CAUTH" -H 'Content-Type: application/json' -d '{"currency":"USD"}' | jget "['id']")
+curl -s -o /dev/null -X POST "$BASE_URL/api/v1/wallets/$CW/deposit" -H "$CAUTH" -H 'Content-Type: application/json' -d '{"amount_cents":10000}'
+CARD=$(curl -s -X POST "$BASE_URL/api/v1/cards" -H "$CAUTH" -H 'Content-Type: application/json' -d "{\"wallet_id\":\"$CW\"}")
+CTOK=$(echo "$CARD" | jget "['token']"); CARD_ID=$(echo "$CARD" | jget "['id']")
+assert_eq "card issued on the wallet" "$CW" "$(echo "$CARD" | jget "['wallet_id']")"
+assert_eq "card on someone else's wallet refused" "404" "$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE_URL/api/v1/cards" \
+  -H "$AUTH" -H 'Content-Type: application/json' -d "{\"wallet_id\":\"$CW\"}")"
+net() { docker compose exec -T psp-sim wget -q -O- --header 'Content-Type: application/json' --post-data "$2" "http://127.0.0.1:8090/network/$1"; }
+buy() { # AMOUNT MCC THEN CLEAR_AMOUNT -> json
+  net purchases "{\"card_token\":\"$CTOK\",\"amount_cents\":$1,\"currency\":\"USD\",\"merchant\":\"Smoke\",\"mcc\":\"$2\",\"then\":\"$3\",\"clear_amount_cents\":$4,\"after_ms\":1500}"; }
+cwallet() { curl -s "$BASE_URL/api/v1/wallets/$CW" -H "$CAUTH" | jget "['$1']"; }
+assert_eq "authorization approved" "True" "$(buy 3000 5812 clear 2500 | jget "['approved']")"
+assert_eq "authorization holds money: available drops" "7000" "$(cwallet available_cents)"
+assert_eq "...but the balance does not move yet" "10000" "$(cwallet balance_cents)"
+assert_eq "gambling merchant declined" "merchant_category_blocked" "$(buy 100 7995 clear 0 | jget "['decline_reason']")"
+assert_eq "over available declined" "insufficient_funds" "$(buy 8000 5812 clear 0 | jget "['decline_reason']")"
+assert_eq "reversed authorization approved" "True" "$(buy 1000 7512 reverse 0 | jget "['approved']")"
+sleep 6
+assert_eq "partial clearing captured 25.00, reversal released its hold" "7500" "$(cwallet balance_cents)"
+assert_eq "no money held after clearing and reversal" "0" "$(cwallet held_cents)"
+curl -s -o /dev/null -X POST "$BASE_URL/api/v1/cards/$CARD_ID/freeze" -H "$CAUTH"
+assert_eq "frozen card declined" "card_frozen" "$(buy 100 5812 clear 0 | jget "['decline_reason']")"
+curl -s -o /dev/null -X POST "$BASE_URL/api/v1/cards/$CARD_ID/unfreeze" -H "$CAUTH"
+LATE=$(buy 6000 5712 none 0 | jget "['id']")
+docker compose exec -T postgres psql -U postgres -d wallet_db -qc "UPDATE holds SET expires_at = now() WHERE idempotency_key = 'card-auth:$LATE'" >/dev/null
+sleep 7
+assert_eq "expired hold gives the money back" "0" "$(cwallet held_cents)"
+curl -s -o /dev/null -X POST "$BASE_URL/api/v1/wallets/$CW/withdraw" -H "$CAUTH" -H 'Content-Type: application/json' -d '{"amount_cents":5000}'
+net clearings "{\"auth_id\":\"$LATE\",\"amount_cents\":6000}" >/dev/null
+assert_eq "late clearing honored after expiry: balance goes negative" "-3500" "$(cwallet balance_cents)"
+assert_eq "...and nothing else may overdraw it" "409" "$(curl -s -o /dev/null -w "%{http_code}" -X POST "$BASE_URL/api/v1/wallets/$CW/withdraw" \
+  -H "$CAUTH" -H 'Content-Type: application/json' -d '{"amount_cents":1}')"
+assert_eq "authorizations listed" "6" "$(curl -s "$BASE_URL/api/v1/cards/$CARD_ID/authorizations" -H "$CAUTH" | jcount "['authorizations']")"
+FORGED=$(docker compose exec -T psp-sim wget -q -S -O- --header 'Network-Signature: t=1,v1=00' \
+  --post-data '{"id":"x","card_token":"'"$CTOK"'","amount_cents":1,"currency":"USD"}' http://cards-service:8012/network/authorize 2>&1 | grep -o "HTTP/1.1 [0-9]*" | head -1 || true)
+assert_eq "unsigned network message rejected" "HTTP/1.1 401" "$FORGED"
+
 echo "--- recon: cross-service money reconciliation ---"
 RECON=$(curl -s "$BASE_URL/api/v1/admin/recon" -H "X-Admin-Token: $ADMIN_TOKEN")
 assert_eq "books reconcile: no discrepancies" "0" "$(echo "$RECON" | jcount "['discrepancies']")"
@@ -225,6 +269,8 @@ assert_eq "notifications contain only the caller's own" "0" "$FOREIGN"
 if echo "$NOTIFS" | grep -q "declined"; then pass "risk denial notified via outbox -> Kafka"; else fail "risk denial notified via outbox -> Kafka"; fi
 if echo "$NOTIFS" | grep -q "credited to your wallet"; then pass "top-up notified"; else fail "top-up notified"; fi
 if echo "$NOTIFS" | grep -q "returned to your wallet"; then pass "payout reversal notified"; else fail "payout reversal notified"; fi
+if curl -s "$BASE_URL/api/v1/notifications" -H "$CAUTH" | grep -q "was declined (merchant_category_blocked)"; then
+  pass "card decline notified"; else fail "card decline notified"; fi
 
 REPORTS_CODE=$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/v1/analytics/reports" -H "$AUTH")
 assert_eq "analytics reports endpoint returns 200" "200" "$REPORTS_CODE"

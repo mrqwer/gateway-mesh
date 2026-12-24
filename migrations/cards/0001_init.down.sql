@@ -1,0 +1,3 @@
+DROP TABLE IF EXISTS authorizations;
+DROP TABLE IF EXISTS cards;
+DROP TABLE IF EXISTS outbox;

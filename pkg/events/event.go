@@ -25,6 +25,8 @@ const (
 	TypePaymentFailed        = "payment.failed"
 	TypePayoutCompleted      = "payout.completed"
 	TypePayoutFailed         = "payout.failed"
+	TypeCardAuthApproved     = "card.authorization_approved"
+	TypeCardAuthDeclined     = "card.authorization_declined"
 )
 
 // Envelope is the on-the-wire JSON shape for every event on the bus.
@@ -98,6 +100,17 @@ type RiskDeniedPayload struct {
 
 // PaymentPayload is the Data of payment.* and payout.* events (PaymentID
 // holds the payout id for payouts).
+// CardAuthPayload describes a card authorization decision.
+type CardAuthPayload struct {
+	AuthorizationID string `json:"authorization_id"`
+	CardID          string `json:"card_id"`
+	UserID          string `json:"user_id"`
+	AmountCents     int64  `json:"amount_cents"`
+	Currency        string `json:"currency"`
+	Merchant        string `json:"merchant"`
+	DeclineReason   string `json:"decline_reason,omitempty"`
+}
+
 type PaymentPayload struct {
 	PaymentID     string `json:"payment_id"`
 	UserID        string `json:"user_id"`

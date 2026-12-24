@@ -204,7 +204,8 @@ func ownsWallet(c *gin.Context, clients *ServiceClients) bool {
 }
 
 func walletJSON(w *wallet.WalletResponse) gin.H {
-	return gin.H{"id": w.Id, "user_id": w.UserId, "currency": w.Currency, "balance_cents": w.BalanceCents}
+	return gin.H{"id": w.Id, "user_id": w.UserId, "currency": w.Currency, "balance_cents": w.BalanceCents,
+		"held_cents": w.HeldCents, "available_cents": w.AvailableCents}
 }
 
 func txJSON(t *wallet.TransactionResponse) gin.H {

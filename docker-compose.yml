@@ -227,6 +227,7 @@ services:
       payments-service: {condition: service_started}
       fx-service: {condition: service_started}
       recon-service: {condition: service_started}
+      cards-service: {condition: service_started}
     healthcheck:
       <<: *healthcheck-defaults
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
@@ -351,6 +352,9 @@ services:
       # break things between the request and the webhook
       - PSP_MIN_DELAY_MS=1000
       - PSP_MAX_DELAY_MS=2000
+      # also plays the card network towards cards-service
+      - CARD_NETWORK_SECRET=${CARD_NETWORK_SECRET:-dev-card-network-secret}
+      - CARDS_URL=http://cards-service:8012
 
   # Currency conversion between a user's wallets: rates, quotes with TTL.
   fx-service:
@@ -367,6 +371,22 @@ services:
       <<: *db-kafka-deps
       wallet-service: {condition: service_started}
 
+  # Card issuer: debit cards on wallets, answers the card network
+  # (authorization -> hold, clearing -> capture, reversal -> release).
+  cards-service:
+    <<: *service-env
+    build: {context: ., dockerfile: Dockerfile.service, args: {SERVICE_NAME: cards}}
+    deploy: {replicas: "${CARDS_REPLICAS:-2}"}
+    environment:
+      - DATABASE_URL=postgres://postgres:password@pgbouncer:5432/cards_db?sslmode=disable
+      - MIGRATE_DATABASE_URL=postgres://postgres:password@postgres:5432/cards_db?sslmode=disable
+      - CARD_NETWORK_SECRET=${CARD_NETWORK_SECRET:-dev-card-network-secret}
+      - CARDS_HOLD_TTL_SECONDS=${CARDS_HOLD_TTL_SECONDS:-604800}
+      - CARDS_BLOCKED_MCC=${CARDS_BLOCKED_MCC:-7995}
+    depends_on:
+      <<: *db-kafka-deps
+      wallet-service: {condition: service_started}
+
   # Cross-service money reconciliation; reads the owners' databases.
   recon-service:
     <<: *service-env
@@ -375,10 +395,12 @@ services:
       - WALLET_DATABASE_URL=postgres://postgres:password@pgbouncer:5432/wallet_db?sslmode=disable
       - PAYMENTS_DATABASE_URL=postgres://postgres:password@pgbouncer:5432/payments_db?sslmode=disable
       - FX_DATABASE_URL=postgres://postgres:password@pgbouncer:5432/fx_db?sslmode=disable
+      - CARDS_DATABASE_URL=postgres://postgres:password@pgbouncer:5432/cards_db?sslmode=disable
       - RECON_INTERVAL_SECONDS=${RECON_INTERVAL_SECONDS:-300}
     depends_on:
       pgbouncer: {condition: service_healthy}
       consul: {condition: service_healthy}
+      cards-service: {condition: service_started} # creates cards_db
 
 volumes:
   postgres_data:

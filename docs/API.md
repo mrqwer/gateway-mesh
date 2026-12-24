@@ -114,8 +114,12 @@ The caller's own wallet (shortcut for "I don't know my wallet ID yet").
 
 ### `GET /api/v1/wallets/{id}`
 ```json
-{ "id": "...", "user_id": "...", "currency": "USD", "balance_cents": 8000 }
+{ "id": "...", "user_id": "...", "currency": "USD", "balance_cents": 8000,
+  "held_cents": 3000, "available_cents": 5000 }
 ```
+`held_cents` is reserved by card authorizations; withdrawals, transfers and new
+authorizations can only spend `available_cents`. After a late card clearing
+(see Cards) `balance_cents` can be negative: the next deposit pays it back.
 
 ### `POST /api/v1/wallets/{id}/deposit`
 Idempotency-Key recommended.
@@ -255,6 +259,52 @@ in the quote's currencies. Moves the money in one transaction and returns
 again with the same wallets returns the same transaction; with other
 wallets, or after expiry, `409`. A failed attempt (insufficient funds)
 releases the quote for a retry while it is still valid.
+
+## Cards (debit cards on wallets)
+
+A card spends from the wallet it was issued on. Purchases arrive from the card
+network, not from this API: an **authorization** reserves the amount (a hold),
+the merchant's **clearing** days later moves the captured amount (it may differ:
+tips, partial shipment), a **reversal** releases it, and an uncleared hold
+expires after `CARDS_HOLD_TTL_SECONDS` (7 days). A clearing must be honored even
+after the hold expired, so it can take the balance negative.
+
+Declines: `card_frozen`, `insufficient_funds`, `merchant_category_blocked`
+(`CARDS_BLOCKED_MCC`, default 7995 gambling), `currency_not_supported`,
+`risk_declined`, `issuer_unavailable`. Each decision is pushed as a notification.
+
+### `POST /api/v1/cards`
+```json
+// request
+{ "wallet_id": "..." }
+// 201 - token stands in for the card number (real PANs live in a PCI vault)
+{ "id": "...", "wallet_id": "...", "currency": "USD", "last4": "3703",
+  "token": "tok_card_...", "status": "active", "created_at": "..." }
+```
+`404` if the wallet is not the caller's.
+
+### `GET /api/v1/cards`
+`{ "cards": [ ... ] }`
+
+### `POST /api/v1/cards/{id}/freeze` / `POST /api/v1/cards/{id}/unfreeze`
+A frozen card declines every authorization; clearings of earlier ones still settle.
+
+### `GET /api/v1/cards/{id}/authorizations`
+```json
+{ "authorizations": [ { "id": "...", "amount_cents": 30000, "captured_cents": 25000,
+  "currency": "USD", "merchant": "Hotel", "mcc": "7011",
+  "status": "captured", "decline_reason": "", "created_at": "..." } ] }
+```
+`status`: `approved` (held) | `captured` | `reversed` | `declined`.
+
+### Card network (server to server)
+`POST /network/authorize`, `/network/clearing`, `/network/reversal` on
+cards-service port 8012, signed with `Network-Signature: t=<unix>,v1=<hmac>`
+(`CARD_NETWORK_SECRET`, same scheme as PSP webhooks). Idempotent by the
+network's message id. Locally `psp-sim` plays the network:
+`POST /network/purchases {card_token, amount_cents, currency, merchant, mcc,
+then: clear|reverse|none, clear_amount_cents, after_ms}` and
+`POST /network/clearings {auth_id, amount_cents}`.
 
 ## Payouts (wallet → card)
 

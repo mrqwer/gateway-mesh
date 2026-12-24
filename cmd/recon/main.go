@@ -37,6 +37,7 @@ func main() {
 		Wallet:   connect("WALLET_DATABASE_URL"),
 		Payments: connect("PAYMENTS_DATABASE_URL"),
 		Fx:       connect("FX_DATABASE_URL"),
+		Cards:    connect("CARDS_DATABASE_URL"),
 	}
 	r := recon.New(src, svc.Metrics.Registerer(), svc.Logger)
 	reconpb.RegisterReconServiceServer(svc.GRPCServer, r)

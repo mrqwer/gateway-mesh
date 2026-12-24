@@ -39,6 +39,8 @@ spec:
               value: "postgres://postgres:$(POSTGRES_PASSWORD)@pgbouncer:5432/payments_db?sslmode=disable"
             - name: FX_DATABASE_URL
               value: "postgres://postgres:$(POSTGRES_PASSWORD)@pgbouncer:5432/fx_db?sslmode=disable"
+            - name: CARDS_DATABASE_URL
+              value: "postgres://postgres:$(POSTGRES_PASSWORD)@pgbouncer:5432/cards_db?sslmode=disable"
           readinessProbe:
             httpGet: {path: /health, port: 8011}
             initialDelaySeconds: 5

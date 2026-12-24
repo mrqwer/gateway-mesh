@@ -1,0 +1,68 @@
+syntax = "proto3";
+
+package cards;
+
+option go_package = "github.com/mrqwer/gateway-mesh/proto/cards";
+
+// CardsService issues debit cards on wallets and decides card network
+// authorizations (the network side is HTTP: /network/*).
+service CardsService {
+  rpc IssueCard(IssueCardRequest) returns (Card);
+  rpc ListCards(ListCardsRequest) returns (ListCardsResponse);
+  // SetFrozen freezes or unfreezes a card: a frozen card declines everything.
+  rpc SetFrozen(SetFrozenRequest) returns (Card);
+  rpc ListAuthorizations(ListAuthorizationsRequest) returns (ListAuthorizationsResponse);
+}
+
+message IssueCardRequest {
+  string user_id = 1;
+  string wallet_id = 2;
+}
+
+message Card {
+  string id = 1;
+  string wallet_id = 2;
+  string currency = 3;
+  string last4 = 4;
+  // Network token standing in for the card number. Real card numbers live
+  // in a PCI-scoped vault and never reach these services.
+  string token = 5;
+  string status = 6; // active | frozen
+  string created_at = 7;
+}
+
+message ListCardsRequest {
+  string user_id = 1;
+}
+
+message ListCardsResponse {
+  repeated Card cards = 1;
+}
+
+message SetFrozenRequest {
+  string user_id = 1;
+  string card_id = 2;
+  bool frozen = 3;
+}
+
+message ListAuthorizationsRequest {
+  string user_id = 1;
+  string card_id = 2;
+}
+
+message Authorization {
+  string id = 1;
+  string card_id = 2;
+  int64 amount_cents = 3;
+  int64 captured_cents = 4;
+  string currency = 5;
+  string merchant = 6;
+  string mcc = 7;
+  string status = 8; // approved | declined | captured | reversed
+  string decline_reason = 9;
+  string created_at = 10;
+}
+
+message ListAuthorizationsResponse {
+  repeated Authorization authorizations = 1;
+}

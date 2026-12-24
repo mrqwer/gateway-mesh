@@ -22,7 +22,7 @@ import (
 )
 
 type Sources struct {
-	Wallet, Payments, Fx *pgxpool.Pool
+	Wallet, Payments, Fx, Cards *pgxpool.Pool
 }
 
 type Service struct {
@@ -72,7 +72,7 @@ func (s *Service) Run(ctx context.Context, _ *reconpb.RunRequest) (*reconpb.Repo
 		s.logger.Error("reconciliation failed", zap.Error(err))
 		return nil, status.Error(codes.Internal, "reconciliation failed")
 	}
-	counts := map[string]int{"topups": 0, "payouts": 0, "fx": 0, "balances": 0, "ledger": 0, "books": 0}
+	counts := map[string]int{"topups": 0, "payouts": 0, "fx": 0, "balances": 0, "ledger": 0, "books": 0, "cards": 0, "holds": 0}
 	for _, d := range rep.Discrepancies {
 		counts[d.Check]++
 		s.logger.Error("recon discrepancy", zap.String("check", d.Check), zap.String("id", d.Id),
@@ -108,12 +108,21 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 	if err != nil {
 		return nil, fmt.Errorf("fx: %w", err)
 	}
+	// Keyed by wallet hold id: a captured authorization expects its
+	// captured amount in the ledger; an approved one may be mid-clearing.
+	cardExp, cardFlight, err := expectations(ctx, s.src.Cards,
+		`SELECT hold_id::text, status, captured_cents FROM authorizations WHERE hold_id IS NOT NULL`,
+		map[string]bool{"captured": true}, map[string]bool{"approved": true})
+	if err != nil {
+		return nil, fmt.Errorf("cards: %w", err)
+	}
 
-	topAct, poAct, fxAct := map[string]int64{}, map[string]int64{}, map[string]int64{}
+	topAct, poAct, fxAct, cardAct := map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
 	rows, _ := s.src.Wallet.Query(ctx,
 		`SELECT idempotency_key, type, amount_cents FROM wallet_transactions
 		 WHERE created_at < $1 AND (idempotency_key LIKE 'payment:%' OR idempotency_key LIKE 'payout:%'
-		    OR idempotency_key LIKE 'payout-reversal:%' OR (idempotency_key LIKE 'fx:%' AND type = 'exchange_out'))`, cutoff)
+		    OR idempotency_key LIKE 'payout-reversal:%' OR idempotency_key LIKE 'card-capture:%'
+		    OR (idempotency_key LIKE 'fx:%' AND type = 'exchange_out'))`, cutoff)
 	var key, typ string
 	var amount int64
 	_, err = pgx.ForEachRow(rows, []any{&key, &typ, &amount}, func() error {
@@ -127,6 +136,8 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 			poAct[id] -= amount
 		case "fx":
 			fxAct[id] += amount
+		case "card-capture":
+			cardAct[id] += amount
 		}
 		return nil
 	})
@@ -136,6 +147,7 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 
 	rep := &reconpb.Report{RanAt: cutoff.UTC().Format(time.RFC3339), Checked: map[string]int64{
 		"topups": int64(len(topExp) + len(topFlight)), "payouts": int64(len(poExp) + len(poFlight)), "fx": int64(len(fxExp) + len(fxFlight)),
+		"cards": int64(len(cardExp) + len(cardFlight)),
 	}}
 	add := func(check string, ms []Mismatch) {
 		for _, m := range ms {
@@ -145,6 +157,7 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 	add("topups", Diff(topExp, topAct, topFlight))
 	add("payouts", Diff(poExp, poAct, poFlight))
 	add("fx", Diff(fxExp, fxAct, fxFlight))
+	add("cards", Diff(cardExp, cardAct, cardFlight))
 
 	// Inside wallet-service: every balance equals its own ledger (one
 	// snapshot, so no in-flight problem).
@@ -195,6 +208,21 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 	if err != nil {
 		return nil, fmt.Errorf("books: %w", err)
 	}
+
+	// Held amount on each wallet equals its pending holds.
+	rows, _ = s.src.Wallet.Query(ctx,
+		`SELECT w.id::text, coalesce(h.s, 0), w.held_cents FROM wallets w
+		 LEFT JOIN (SELECT wallet_id, sum(amount_cents)::bigint s FROM holds WHERE status = 'pending' GROUP BY wallet_id) h
+		        ON h.wallet_id = w.id
+		 WHERE w.held_cents <> coalesce(h.s, 0)`)
+	_, err = pgx.ForEachRow(rows, []any{&id, &ledger, &balance}, func() error {
+		add("holds", []Mismatch{{ID: id, Expected: ledger, Actual: balance}})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("holds: %w", err)
+	}
+	rep.Checked["holds"] = n
 	return rep, nil
 }
 

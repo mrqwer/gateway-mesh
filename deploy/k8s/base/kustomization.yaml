@@ -31,6 +31,7 @@ resources:
   - risk.yaml
   - audit.yaml
   - payments.yaml
+  - cards.yaml
   - fx.yaml
   - recon.yaml
   - ingress.yaml
