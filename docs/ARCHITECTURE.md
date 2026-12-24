@@ -18,8 +18,8 @@ reporting) is a deliberate choice: it forces you to deal with the two hardest cl
 of distributed-systems problems honestly — **money correctness under concurrency**
 and **cross-service consistency without a distributed transaction coordinator**. A
 CRUD-only demo (e.g. a blog) doesn't surface either. See
-[SYSTEM_DESIGN.md](SYSTEM_DESIGN.md) for how each pattern here maps to system design
-interview topics.
+[SYSTEM_DESIGN.md](SYSTEM_DESIGN.md) for the trade-offs behind each pattern
+here.
 
 ## 2. Topology
 
@@ -266,4 +266,4 @@ an oversight — each has a documented "if this needed to be bigger" path:
 
 See `docs/OPERATIONS.md` for the capacity-planning math behind "how would this scale
 to millions of requests," and `docs/SYSTEM_DESIGN.md` for how every pattern above
-maps to a system design interview answer.
+is chosen over its alternatives.

@@ -179,8 +179,8 @@ in one service never blocks the others from starting.
 ## 5. Capacity planning: from "it works on my laptop" to "millions of requests"
 
 This is a genuinely useful exercise to work through, not just a claim to make.
-Numbers below are back-of-envelope, the kind you'd sketch on a whiteboard in a system
-design interview — see `docs/SYSTEM_DESIGN.md` for how to present this reasoning.
+Numbers below are back-of-envelope, the kind you'd sketch on a whiteboard — see
+`docs/SYSTEM_DESIGN.md` for the trade-offs behind them.
 
 **Step 1 — define the target.** "Millions of requests" needs a time unit.
 "1 million requests/day" ≈ 12 req/s average, ≈ 60-120 req/s at a realistic 5-10x
@@ -248,8 +248,7 @@ Kafka don't autoscale the way stateless pods do:
     move is sharding wallets across N physical Postgres instances by a hash of
     `user_id` (or `wallet_id`) — each shard is a fully independent
     database-per-service instance, so this is a natural extension of the
-    database-per-service boundary already in place, not a redesign. The trade-off
-    to know cold for an interview: cross-shard transactions (a transfer between two
+    database-per-service boundary already in place, not a redesign. The key trade-off: cross-shard transactions (a transfer between two
     wallets on different shards) lose the single-Postgres-transaction guarantee this
     repo currently relies on (`docs/ARCHITECTURE.md` §5, rule 3's lock ordering)
     and need the same saga pattern billing→wallet already uses for

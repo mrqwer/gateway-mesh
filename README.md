@@ -42,8 +42,8 @@ Then read, in this order:
    generics, embedding, error wrapping), each explained against real code
    in this repo, not generic tutorial content.
 6. **[docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md)** — every pattern here
-   mapped to the system design interview question it answers, with the
-   trade-offs made explicit.
+   mapped to the design problem it solves, with the trade-offs made
+   explicit.
 
 ## Service inventory
 

@@ -153,5 +153,5 @@ different, HTTP not gRPC) or `cmd/auth/main.go` (no DB of its own).
 - `docs/OPERATIONS.md` — running it, observing it, scaling it, on-call basics.
 - `docs/GOLANG_GUIDE.md` — the Go language mechanics this codebase leans on,
   explained with real file/line references, not generic tutorial content.
-- `docs/SYSTEM_DESIGN.md` — how every pattern here maps onto a system design
-  interview answer, with the trade-offs made explicit.
+- `docs/SYSTEM_DESIGN.md` — the design problem behind every pattern here, with
+  the trade-offs made explicit.

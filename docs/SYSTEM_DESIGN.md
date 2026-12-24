@@ -1,16 +1,15 @@
-# System Design: How This Project Maps to Interview Topics
+# System Design: Trade-offs Behind Each Pattern
 
-Every pattern in this repo is here because it answers a real system design
-interview question, not because it's impressive-looking. This document is the
-translation layer: pattern in the code → the interview topic it demonstrates →
-how to talk about the trade-off out loud.
+Every pattern in this repo is here because it solves a concrete problem, not
+because it's impressive-looking. This document maps each pattern in the code to
+the design problem it addresses and the trade-off against the obvious
+alternative.
 
 ## How to use this document
 
-In an interview, the strongest answer to "design a payment system" isn't reciting
-buzzwords — it's picking the right trade-off *for the stated constraints* and being
-able to defend it against the obvious alternative. Each section below gives you
-both sides.
+A good design for "a payment system" isn't a list of buzzwords — it's the right
+trade-off *for the stated constraints*, defensible against the obvious
+alternative. Each section below gives both sides.
 
 ## 1. Monolith vs. microservices — and why this isn't a monolith
 
@@ -19,12 +18,11 @@ database?" **The honest answer**: for the actual scope here (six bounded
 contexts, one team), a monolith would genuinely be *simpler and faster to build* —
 microservices are a scaling-the-organization pattern as much as a scaling-the-system
 one (Conway's Law: service boundaries should track team boundaries). The reason
-this repo *is* split up is that the point is to practice and demonstrate the
-patterns that only exist once you're distributed: service discovery, inter-service
-resilience, eventual consistency, saga orchestration. In a real interview, say this
-explicitly — proposing microservices for a two-person startup's MVP is a smell, not
-a strength, and interviewers notice when a candidate defaults to
-"microservices, obviously" without being asked to justify it.
+this repo *is* split up is to exercise the patterns that only exist once you're
+distributed: service discovery, inter-service resilience, eventual consistency,
+saga orchestration. Proposing microservices for a two-person startup's MVP is a
+smell, not a strength; "microservices, obviously" needs a justification every
+time.
 
 **What earns the split here**: each service (`docs/ARCHITECTURE.md` §3) has a
 distinct data-consistency requirement (wallet needs strict transactional
@@ -61,7 +59,7 @@ isn't a single answer for "the system," it's a per-subsystem decision:
   consistency is restored, rather than blocking availability until a distributed
   transaction coordinator confirms both sides.
 
-**Interview framing**: "which one do you pick" is the wrong question to let stand —
+**The framing that matters**: "which one do you pick" is the wrong question to let stand —
 answer with "it depends which piece of the system, here's the boundary and why,"
 the way this repo actually does it.
 
@@ -79,7 +77,7 @@ per logical attempt (not per HTTP retry) and sends it on every retry of that
 *same* logical attempt; the server treats a replayed key as "already handled,
 here's the original result" rather than "new request."
 
-**The interview trap**: "why not just make the operation naturally idempotent
+**The common objection**: "why not just make the operation naturally idempotent
 instead (e.g., `SET balance = X` instead of `balance += X`)?" — because "set the
 balance to X" doesn't compose: two concurrent deposits from different sources both
 computing "current + my amount" client-side and issuing a `SET` would silently lose
@@ -90,7 +88,7 @@ useful property than making the whole class of operation idempotent.
 
 ## 4. Saga pattern vs. two-phase commit — why billing→wallet isn't a distributed transaction
 
-`docs/ARCHITECTURE.md` §4 walks the actual code path. The interview-ready version:
+`docs/ARCHITECTURE.md` §4 walks the actual code path. The short version:
 
 **Two-phase commit (2PC)** would let billing-service and wallet-service agree
 atomically — but it needs a transaction coordinator both services trust, blocks
@@ -125,11 +123,11 @@ control, latency budget allows blocking).
 ## 5. Database-per-service, and the sharding question it leads to
 
 `docs/ARCHITECTURE.md` §6 covers the actual bug this surfaced (shared migration
-bookkeeping across services). The deeper interview topic: database-per-service
+bookkeeping across services). The deeper point: database-per-service
 solves *service* isolation, but doesn't by itself solve *scale* — one wallet_db
 instance is still one primary, and every wallet write still serializes through it.
 
-The natural next question an interviewer asks: **"how would you scale wallet_db past
+The natural next question: **"how would you scale wallet_db past
 one instance's write throughput?"** The honest answer, worked through in
 `docs/OPERATIONS.md` §5: shard by a hash of `user_id`/`wallet_id` across N Postgres
 instances. This is a natural extension of a boundary already in place (each shard
@@ -166,7 +164,7 @@ extra-careful, but because counters genuinely aren't idempotent the way a unique
 insert is).
 
 **One topic, many consumer groups, not one topic per consumer**: covered in
-`docs/ARCHITECTURE.md` §7 — the interview-relevant reason to know is partition
+`docs/ARCHITECTURE.md` §7 — the reason it matters is that partition
 count becomes the ceiling on parallelism *per consumer group independently*, so
 under-provisioning partitions is a scaling mistake that doesn't show up until you
 try to add a third consumer replica and it sits idle.
@@ -186,13 +184,13 @@ case optimistic locking handles worst — a burst of concurrent operations on on
 wallet would otherwise retry-storm against each other under an optimistic scheme,
 each retry re-reading a version that's already stale again by the time it re-checks.
 A short-held row lock that serializes them cleanly is the better fit here. This is a
-genuinely good interview distinction to draw with a concrete example instead of
+distinction worth making with a concrete example instead of
 reciting "pessimistic is for high contention, optimistic is for low contention" as
 disconnected trivia.
 
 ## 8. Resilience patterns: timeout, retry, circuit breaker — as a stack, not independently
 
-`docs/ARCHITECTURE.md` §8. The interview-common mistake is treating these as three
+`docs/ARCHITECTURE.md` §8. The common mistake is treating these as three
 separate, interchangeable techniques. They're actually layered, and each solves a
 failure mode the others don't:
 
@@ -212,7 +210,7 @@ failure mode the others don't:
   the caller (no more wasted timeouts) and the struggling dependency (traffic drops
   instead of compounding).
 
-Say this as a pipeline in an interview: timeout bounds one attempt, retry handles
+Think of it as a pipeline: timeout bounds one attempt, retry handles
 transient failure of an attempt, circuit breaker handles sustained failure of the
 *dependency* — each is necessary, none of them substitutes for the others.
 
@@ -245,14 +243,14 @@ specifically so the "metrics said p99 spiked → traces show which service → l
 the exact error" workflow actually works end to end, not just in theory.
 
 SLO-shaped alert rules exist (`deploy/observability/alert_rules.yml`) without
-Alertmanager wired to page anyone — worth naming directly in an interview if asked
+Alertmanager wired to page anyone — worth stating directly when asking
 "is this production-ready": defining *what* should page (error budget burn, latency
 SLO breach, service down) is a design decision independent of *how* it reaches a
 human, and this repo demonstrates the former honestly without faking the latter
 (there's no real on-call rotation to page in a demo, and pretending otherwise would
 be worse than saying so).
 
-## 11. A worked capacity-planning answer (the kind an interviewer actually wants to see)
+## 11. A worked capacity-planning estimate
 
 See `docs/OPERATIONS.md` §5 for the full walkthrough with this project's own
 numbers. The shape of a good answer, generalized:
