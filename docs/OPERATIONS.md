@@ -319,6 +319,9 @@ and Postgres wait events:
 | 13 | code review | billing passed the client's key to the wallet debit: a retried payment without `Idempotency-Key` could charge twice | billing derives `invoice:<id>` itself |
 | 14 | 80 concurrent deposits, 4 per Idempotency-Key | money correct, but **59 of 80 callers got 500** for a request that succeeded | both requests missed the key before locking; the second hit the unique index → wallet rows locked before the key lookup: 80/80 `200`, one ledger row per key |
 | 15 | code review after fx | analytics summed USD cents and KZT tiyn into one `wallet_tx_deposit` | wallet events carry the currency; money metrics are `<name>:<CUR>` |
+| 16 | stack restarted after a week offline | nothing started: Consul refused ("offline for more than server_rejoin_age_max 168h") | Consul keeps no state (tmpfs); registrations are ephemeral anyway |
+| 17 | 20 concurrent withdraws, 10 fail with insufficient funds | **every** user on that gateway got `503` for 10 s | the breaker counted business errors ("no") as dependency failures → only infrastructure codes count |
+| 18 | `docker compose pause wallet-service` | `500` after 8 s | retry returned a bare context error → mapped to `504` (outcome unknown, retry with the same key) |
 
 Chaos (`make chaos`, final config): SIGKILL of a wallet or user replica, graceful
 stop of a gateway, Redis down, Kafka down 30 s — **100% of probe requests
