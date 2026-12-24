@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mrqwer/gateway-mesh/pkg/webhooksig"
 	"io"
 	"net/http"
 	"time"
@@ -169,7 +170,7 @@ func (s *Service) Webhook(secret []byte) http.HandlerFunc {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if err := verifySignature(secret, r.Header.Get("PSP-Signature"), body, time.Now()); err != nil {
+		if err := webhooksig.Verify(secret, r.Header.Get("PSP-Signature"), body, time.Now()); err != nil {
 			s.logger.Warn("rejected psp webhook", zap.Error(err))
 			w.WriteHeader(http.StatusUnauthorized)
 			return

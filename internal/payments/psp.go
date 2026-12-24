@@ -3,18 +3,12 @@ package payments
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
-	"strings"
-	"time"
 )
 
 // Charge is the PSP's view of a payment.
@@ -92,39 +86,4 @@ func (p *PSP) do(req *http.Request) (Charge, error) {
 	}
 	var c Charge
 	return c, json.NewDecoder(resp.Body).Decode(&c)
-}
-
-// webhookTolerance bounds how old a signed webhook may be (replay window).
-const webhookTolerance = 5 * time.Minute
-
-// verifySignature checks a "PSP-Signature: t=<unix>,v1=<hex>" header:
-// HMAC-SHA256 over "<t>.<body>" with the shared secret (Stripe's scheme).
-func verifySignature(secret []byte, header string, body []byte, now time.Time) error {
-	var ts, sig string
-	for _, part := range strings.Split(header, ",") {
-		k, v, _ := strings.Cut(strings.TrimSpace(part), "=")
-		switch k {
-		case "t":
-			ts = v
-		case "v1":
-			sig = v
-		}
-	}
-	unix, err := strconv.ParseInt(ts, 10, 64)
-	if err != nil || sig == "" {
-		return errors.New("malformed signature header")
-	}
-	if d := now.Sub(time.Unix(unix, 0)); d > webhookTolerance || d < -webhookTolerance {
-		return errors.New("signature timestamp outside tolerance")
-	}
-	got, err := hex.DecodeString(sig)
-	if err != nil {
-		return errors.New("malformed signature")
-	}
-	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(ts + "." + string(body)))
-	if !hmac.Equal(got, mac.Sum(nil)) {
-		return errors.New("signature mismatch")
-	}
-	return nil
 }

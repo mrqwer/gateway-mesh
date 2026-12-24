@@ -14,11 +14,9 @@ package main
 
 import (
 	"bytes"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/mrqwer/gateway-mesh/pkg/webhooksig"
 	"log"
 	"math/rand/v2"
 	"net/http"
@@ -159,12 +157,9 @@ func (p *psp) deliver(url string, body []byte) {
 		if attempt > 0 {
 			time.Sleep(time.Duration(1<<attempt) * 500 * time.Millisecond)
 		}
-		ts := strconv.FormatInt(time.Now().Unix(), 10)
-		mac := hmac.New(sha256.New, p.secret)
-		mac.Write([]byte(ts + "." + string(body)))
 		req, _ := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("PSP-Signature", fmt.Sprintf("t=%s,v1=%s", ts, hex.EncodeToString(mac.Sum(nil))))
+		req.Header.Set("PSP-Signature", webhooksig.Sign(p.secret, body, time.Now()))
 		resp, err := p.client.Do(req)
 		if err == nil {
 			_ = resp.Body.Close()
