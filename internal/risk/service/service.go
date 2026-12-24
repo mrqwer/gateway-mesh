@@ -81,7 +81,7 @@ func NewRiskService(store Store, rdb redis.Scripter, limits Limits, logger *zap.
 }
 
 func (s *RiskService) Assess(ctx context.Context, a Assessment) (Result, error) {
-	if a.UserID == "" || a.WalletID == "" || a.AmountCents <= 0 || (a.Operation != "withdraw" && a.Operation != "transfer") {
+	if a.UserID == "" || a.WalletID == "" || a.AmountCents <= 0 || (a.Operation != "withdraw" && a.Operation != "transfer" && a.Operation != "card") {
 		return Result{}, fmt.Errorf("%w: user_id, wallet_id, positive amount and operation withdraw|transfer are required", ErrInvalidInput)
 	}
 	if a.IdempotencyKey == "" {

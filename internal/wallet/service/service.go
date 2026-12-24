@@ -16,6 +16,7 @@ var (
 	ErrInvalidAmount   = errors.New("amount must be positive")
 	ErrRiskDenied      = errors.New("transaction declined by risk checks")
 	ErrRiskUnavailable = errors.New("risk check unavailable")
+	ErrInvalidHold     = errors.New("a hold needs an idempotency key and a positive ttl")
 )
 
 // riskBudget bounds what the fraud check may add to a money movement.
@@ -115,6 +116,56 @@ func (s *WalletService) ListTransactions(ctx context.Context, walletID string) (
 // assessOutgoing runs the fraud check for money leaving walletID. Every
 // outgoing path goes through Withdraw or Transfer, so billing's invoice
 // payments are covered too.
+// CreateHold authorizes a card payment: risk-checked like any outgoing
+// money, then reserved until ttl passes.
+func (s *WalletService) CreateHold(ctx context.Context, walletID string, amountCents int64, idemKey string, ttl time.Duration) (repository.Hold, error) {
+	if amountCents <= 0 {
+		return repository.Hold{}, ErrInvalidAmount
+	}
+	if idemKey == "" || ttl <= 0 {
+		return repository.Hold{}, ErrInvalidHold
+	}
+	if err := s.assessOutgoing(ctx, walletID, "card", amountCents, idemKey); err != nil {
+		return repository.Hold{}, err
+	}
+	return s.repo.CreateHold(ctx, walletID, amountCents, idemKey, time.Now().Add(ttl))
+}
+
+func (s *WalletService) CaptureHold(ctx context.Context, holdID string, amountCents int64) (repository.Transaction, bool, error) {
+	if amountCents <= 0 {
+		return repository.Transaction{}, false, ErrInvalidAmount
+	}
+	tx, forced, err := s.repo.CaptureHold(ctx, holdID, amountCents)
+	if err == nil && forced {
+		s.logger.Warn("forced card capture beyond available balance", zap.String("hold_id", holdID), zap.Int64("amount_cents", amountCents))
+	}
+	return tx, forced, err
+}
+
+func (s *WalletService) ReleaseHold(ctx context.Context, holdID string) (repository.Hold, error) {
+	return s.repo.ReleaseHold(ctx, holdID)
+}
+
+// ExpireLoop gives expired holds back to the available balance.
+func (s *WalletService) ExpireLoop(interval time.Duration) func(context.Context) {
+	return func(ctx context.Context) {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+			if n, err := s.repo.ExpireHolds(ctx, 500); err != nil {
+				s.logger.Error("expiring holds failed", zap.Error(err))
+			} else if n > 0 {
+				s.logger.Info("holds expired", zap.Int("count", n))
+			}
+		}
+	}
+}
+
 func (s *WalletService) assessOutgoing(ctx context.Context, walletID, op string, amountCents int64, idemKey string) error {
 	if s.risk.Client == nil {
 		return nil

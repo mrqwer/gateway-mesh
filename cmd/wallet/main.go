@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"time"
 
 	"github.com/mrqwer/gateway-mesh/internal/wallet/handler"
 	"github.com/mrqwer/gateway-mesh/internal/wallet/repository"
@@ -40,6 +41,7 @@ func main() {
 	}
 
 	walletSvc := service.NewWalletService(repo, riskPolicy, svc.Logger)
+	svc.RunInBackground(walletSvc.ExpireLoop(5 * time.Second))
 	svc.RunInBackground(outbox.NewRelay(svc.DB, publisher, svc.Logger, svc.Metrics.Registerer()).Run)
 	h := handler.NewWalletHandler(walletSvc, svc.Logger)
 	walletpb.RegisterWalletServiceServer(svc.GRPCServer, h)

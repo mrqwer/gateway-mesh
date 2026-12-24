@@ -58,6 +58,14 @@ service WalletService {
   // fx-service, not exposed through the gateway.
   rpc Exchange(ExchangeRequest) returns (TransactionResponse);
 
+  // Card authorization holds. Internal: called by cards-service.
+  // CreateHold reserves available balance (risk-checked); CaptureHold moves
+  // the money, honoring late captures even past expiry (forced);
+  // ReleaseHold voids a pending hold.
+  rpc CreateHold(CreateHoldRequest) returns (HoldResponse);
+  rpc CaptureHold(CaptureHoldRequest) returns (CaptureHoldResponse);
+  rpc ReleaseHold(ReleaseHoldRequest) returns (HoldResponse);
+
   rpc ListTransactions(ListTransactionsRequest) returns (ListTransactionsResponse) {
     option (google.api.http) = {
       get: "/v1/wallets/{wallet_id}/transactions"
@@ -83,6 +91,8 @@ message WalletResponse {
   string user_id = 2;
   string currency = 3;
   int64 balance_cents = 4;
+  int64 held_cents = 5;      // reserved by card authorizations
+  int64 available_cents = 6; // balance - held: what can be spent now
 }
 
 message ListWalletsRequest {}
@@ -143,4 +153,33 @@ message TransactionRecord {
 
 message ListTransactionsResponse {
   repeated TransactionRecord transactions = 1;
+}
+
+message CreateHoldRequest {
+  string wallet_id = 1;
+  int64 amount_cents = 2;
+  string idempotency_key = 3;
+  int64 ttl_seconds = 4;
+}
+
+message HoldResponse {
+  string hold_id = 1;
+  string status = 2;
+  int64 amount_cents = 3;
+  string expires_at = 4;
+}
+
+message CaptureHoldRequest {
+  string hold_id = 1;
+  int64 amount_cents = 2;
+}
+
+message CaptureHoldResponse {
+  string transaction_id = 1;
+  int64 new_balance_cents = 2;
+  bool forced = 3; // captured beyond available balance (late capture)
+}
+
+message ReleaseHoldRequest {
+  string hold_id = 1;
 }

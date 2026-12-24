@@ -58,7 +58,11 @@ type Wallet struct {
 	UserID       string
 	Currency     string
 	BalanceCents int64
+	HeldCents    int64 // reserved by card authorizations
 }
+
+// AvailableCents is what can still be spent: balance minus holds.
+func (w Wallet) AvailableCents() int64 { return w.BalanceCents - w.HeldCents }
 
 type Transaction struct {
 	ID                   string
@@ -88,9 +92,9 @@ func (r *WalletRepository) Create(ctx context.Context, userID, currency string) 
 	var w Wallet
 	err := r.pool.QueryRow(ctx,
 		`INSERT INTO wallets (user_id, currency, balance_cents) VALUES ($1, $2, 0)
-		 RETURNING id, user_id, currency, balance_cents`,
+		 RETURNING id, user_id, currency, balance_cents, held_cents`,
 		userID, currency,
-	).Scan(&w.ID, &w.UserID, &w.Currency, &w.BalanceCents)
+	).Scan(&w.ID, &w.UserID, &w.Currency, &w.BalanceCents, &w.HeldCents)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return Wallet{}, ErrWalletExists
@@ -101,16 +105,16 @@ func (r *WalletRepository) Create(ctx context.Context, userID, currency string) 
 }
 
 func (r *WalletRepository) GetByID(ctx context.Context, id string) (Wallet, error) {
-	return r.scanOne(ctx, `SELECT id, user_id, currency, balance_cents FROM wallets WHERE id = $1`, id)
+	return r.scanOne(ctx, `SELECT id, user_id, currency, balance_cents, held_cents FROM wallets WHERE id = $1`, id)
 }
 
 func (r *WalletRepository) GetByUserID(ctx context.Context, userID string) (Wallet, error) {
-	return r.scanOne(ctx, `SELECT id, user_id, currency, balance_cents FROM wallets WHERE user_id = $1 LIMIT 1`, userID)
+	return r.scanOne(ctx, `SELECT id, user_id, currency, balance_cents, held_cents FROM wallets WHERE user_id = $1 LIMIT 1`, userID)
 }
 
 func (r *WalletRepository) scanOne(ctx context.Context, query string, arg any) (Wallet, error) {
 	var w Wallet
-	err := r.pool.QueryRow(ctx, query, arg).Scan(&w.ID, &w.UserID, &w.Currency, &w.BalanceCents)
+	err := r.pool.QueryRow(ctx, query, arg).Scan(&w.ID, &w.UserID, &w.Currency, &w.BalanceCents, &w.HeldCents)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Wallet{}, ErrNotFound
@@ -121,7 +125,7 @@ func (r *WalletRepository) scanOne(ctx context.Context, query string, arg any) (
 }
 
 func (r *WalletRepository) List(ctx context.Context) ([]Wallet, error) {
-	rows, err := r.pool.Query(ctx, `SELECT id, user_id, currency, balance_cents FROM wallets ORDER BY id ASC LIMIT 500`)
+	rows, err := r.pool.Query(ctx, `SELECT id, user_id, currency, balance_cents, held_cents FROM wallets ORDER BY id ASC LIMIT 500`)
 	if err != nil {
 		return nil, fmt.Errorf("list wallets: %w", err)
 	}
@@ -130,7 +134,7 @@ func (r *WalletRepository) List(ctx context.Context) ([]Wallet, error) {
 	var wallets []Wallet
 	for rows.Next() {
 		var w Wallet
-		if err := rows.Scan(&w.ID, &w.UserID, &w.Currency, &w.BalanceCents); err != nil {
+		if err := rows.Scan(&w.ID, &w.UserID, &w.Currency, &w.BalanceCents, &w.HeldCents); err != nil {
 			return nil, fmt.Errorf("scan wallet: %w", err)
 		}
 		wallets = append(wallets, w)
@@ -369,12 +373,12 @@ func (r *WalletRepository) ListTransactions(ctx context.Context, walletID string
 
 // lockAndAdjust takes a row lock on wallet id, applies delta (positive or
 // negative) and persists the new balance, all still inside the caller's
-// transaction. Returns ErrInsufficientFunds if delta would take the
-// balance negative.
+// transaction. Returns ErrInsufficientFunds if a debit would take the
+// balance below what card authorizations hold (credits always pass).
 func lockAndAdjust(ctx context.Context, dbtx pgx.Tx, walletID string, delta int64) (int64, string, error) {
-	var current int64
+	var current, held int64
 	var currency string
-	err := dbtx.QueryRow(ctx, `SELECT balance_cents, currency FROM wallets WHERE id = $1 FOR UPDATE`, walletID).Scan(&current, &currency)
+	err := dbtx.QueryRow(ctx, `SELECT balance_cents, held_cents, currency FROM wallets WHERE id = $1 FOR UPDATE`, walletID).Scan(&current, &held, &currency)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, "", ErrNotFound
@@ -383,7 +387,7 @@ func lockAndAdjust(ctx context.Context, dbtx pgx.Tx, walletID string, delta int6
 	}
 
 	newBalance := current + delta
-	if newBalance < 0 {
+	if delta < 0 && newBalance < held {
 		return 0, "", ErrInsufficientFunds
 	}
 
@@ -411,6 +415,8 @@ func counterAccount(idemKey, currency string) string {
 		return "system:psp_clearing:" + currency
 	case "invoice":
 		return "system:billing_revenue:" + currency
+	case "card-capture":
+		return "system:card_settlement:" + currency
 	}
 	return "system:external:" + currency
 }
