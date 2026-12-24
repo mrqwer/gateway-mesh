@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -95,5 +96,44 @@ func TestRun_RetriesTransientFailuresInPlaceAndDeadLettersPermanent(t *testing.T
 	}
 	if len(dlq.got) != 2 {
 		t.Fatalf("dead-lettered %d messages, want 2 (poison + malformed)", len(dlq.got))
+	}
+}
+
+func TestRunBatch_BatchesAndIsolatesPoison(t *testing.T) {
+	r := &fakeReader{msgs: []kafka.Message{
+		msg(t, 0, "a"), msg(t, 1, "b"), msg(t, 2, "poison"), msg(t, 3, "c"), msg(t, 4, "stop"),
+	}}
+	dlq := &fakeWriter{}
+	c := &Consumer{reader: r, dlq: dlq, group: "g", logger: zap.NewNop(), backoff: func(int) time.Duration { return 0 }}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var calls [][]string
+	_ = c.RunBatch(ctx, 3, 10*time.Millisecond, func(_ context.Context, envs []events.Envelope) error {
+		var ids []string
+		for _, e := range envs {
+			ids = append(ids, e.ID)
+		}
+		calls = append(calls, ids)
+		for _, id := range ids {
+			if id == "poison" {
+				return Permanent(errors.New("bad"))
+			}
+			if id == "stop" {
+				cancel()
+			}
+		}
+		return nil
+	})
+
+	// [a b poison] fails as a batch, is split into a, b, poison; then [c stop].
+	want := [][]string{{"a", "b", "poison"}, {"a"}, {"b"}, {"poison"}, {"c", "stop"}}
+	if fmt.Sprint(calls) != fmt.Sprint(want) {
+		t.Fatalf("handler calls %v, want %v", calls, want)
+	}
+	if len(dlq.got) != 1 {
+		t.Fatalf("dead-lettered %d, want only the poison event", len(dlq.got))
+	}
+	if fmt.Sprint(r.committed) != "[0 1 2]" {
+		t.Fatalf("committed %v, want [0 1 2] (the stopped batch is redelivered)", r.committed)
 	}
 }

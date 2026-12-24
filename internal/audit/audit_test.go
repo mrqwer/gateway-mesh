@@ -54,8 +54,34 @@ func TestChain_DetectsTampering(t *testing.T) {
 		}
 	}
 
+	// Batched appends extend the same chain: 50 new events plus redelivered
+	// ones (already logged, and twice within the batch) -> 50 rows, valid.
+	var batch []events.Envelope
+	for i := 0; i < 50; i++ {
+		env, _ := events.New(uuid.NewString(), events.TypeWalletTxCompleted, "wallet-service", "w2", "", map[string]int{"i": i})
+		batch = append(batch, env)
+		if i%10 == 0 {
+			batch = append(batch, env)
+		}
+	}
+	first, _ := events.New(uuid.NewString(), events.TypeUserRegistered, "user-service", "u1", "", map[string]int{})
+	if err := l.HandleEvent(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	batch = append([]events.Envelope{first}, batch...)
+	if err := l.HandleBatch(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.HandleBatch(ctx, batch); err != nil { // whole batch redelivered
+		t.Fatal(err)
+	}
 	v, err := l.Verify(ctx, &auditpb.VerifyRequest{})
-	if err != nil || !v.Ok || v.Checked != 3 {
+	if err != nil || !v.Ok || v.Checked != 3+1+50 {
+		t.Fatalf("after batches: %+v, %v (want ok, 54 records)", v, err)
+	}
+
+	v, err = l.Verify(ctx, &auditpb.VerifyRequest{})
+	if err != nil || !v.Ok || v.Checked != 54 {
 		t.Fatalf("intact chain: %+v, %v (want ok, 3 records - duplicates skipped)", v, err)
 	}
 

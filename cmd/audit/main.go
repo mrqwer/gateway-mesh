@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"time"
 
 	"go.uber.org/zap"
 
@@ -26,7 +27,8 @@ func main() {
 
 	consumer := eventbus.NewConsumer(svc.Config.KafkaBrokers, svc.Config.KafkaEventsTopic, svc.Name, svc.Logger)
 	svc.RunInBackground(func(ctx context.Context) {
-		if err := consumer.Run(ctx, auditLog.HandleEvent); err != nil {
+		// Batches of up to 500 events, waiting at most 20ms to fill one.
+		if err := consumer.RunBatch(ctx, 500, 20*time.Millisecond, auditLog.HandleBatch); err != nil {
 			svc.Logger.Error("kafka consumer stopped", zap.Error(err))
 		}
 		_ = consumer.Close()

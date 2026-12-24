@@ -184,6 +184,84 @@ func (c *Consumer) Run(ctx context.Context, handle Handler) error {
 	}
 }
 
+// BatchHandler processes several events at once (one database transaction
+// for all of them, say). Same contract as Handler: idempotent per event,
+// Permanent for "can never succeed".
+type BatchHandler func(ctx context.Context, envs []events.Envelope) error
+
+// RunBatch is Run for handlers that amortize a per-call cost (an fsync'd
+// commit) over many events: it collects up to maxBatch messages, waiting
+// at most maxWait after the first, handles them together and commits
+// their offsets once the batch is done. A Permanent error from a batch is
+// isolated by retrying its events one by one, so only the bad event is
+// dead-lettered.
+func (c *Consumer) RunBatch(ctx context.Context, maxBatch int, maxWait time.Duration, handle BatchHandler) error {
+	for {
+		msg, err := c.reader.FetchMessage(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			c.logger.Error("kafka fetch failed", zap.Error(err))
+			continue
+		}
+		batch := []kafka.Message{msg}
+		fillCtx, cancel := context.WithTimeout(ctx, maxWait)
+		for len(batch) < maxBatch {
+			m, err := c.reader.FetchMessage(fillCtx)
+			if err != nil {
+				break // maxWait passed (or shutdown): go with what we have
+			}
+			batch = append(batch, m)
+		}
+		cancel()
+
+		c.processBatch(ctx, batch, handle)
+		if ctx.Err() != nil {
+			return nil // not committed: redelivered after restart
+		}
+		if err := c.reader.CommitMessages(ctx, batch...); err != nil {
+			c.logger.Error("commit failed", zap.Error(err))
+		}
+	}
+}
+
+func (c *Consumer) processBatch(ctx context.Context, msgs []kafka.Message, handle BatchHandler) {
+	envs := make([]events.Envelope, 0, len(msgs))
+	kept := make([]kafka.Message, 0, len(msgs))
+	for _, m := range msgs {
+		env, err := unmarshalEnvelope(m.Value)
+		if err != nil {
+			c.deadLetter(ctx, m, err)
+			continue
+		}
+		envs, kept = append(envs, env), append(kept, m)
+	}
+	if len(envs) == 0 {
+		return
+	}
+	for attempt := 1; ; attempt++ {
+		err := handle(ctx, envs)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		if IsPermanent(err) {
+			if len(kept) == 1 {
+				c.deadLetter(ctx, kept[0], err)
+				return
+			}
+			for _, m := range kept { // find the bad one
+				c.processBatch(ctx, []kafka.Message{m}, handle)
+			}
+			return
+		}
+		delay := c.backoff(attempt)
+		c.logger.Warn("event batch failed, retrying",
+			zap.Int("events", len(envs)), zap.Int("attempt", attempt), zap.Duration("retry_in", delay), zap.Error(err))
+		sleep(ctx, delay)
+	}
+}
+
 // process returns once msg is handled or dead-lettered, or ctx is done.
 func (c *Consumer) process(ctx context.Context, msg kafka.Message, handle Handler) {
 	env, err := unmarshalEnvelope(msg.Value)

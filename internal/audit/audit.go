@@ -24,10 +24,11 @@ import (
 )
 
 // appendLock serializes appends: each record needs the previous hash.
-// ponytail: one global chain, so audit throughput is one fsync'd
-// transaction at a time (~350 events/s measured on the lab disk) and it
-// lags under highload. Upgrade path: one chain per Kafka partition (lock key =
-// partition, chain head per partition) or batch many events per transaction.
+// One global chain keeps verification trivial; appends are batched (see
+// HandleBatch) so the lock and the fsync are paid once per batch, not per
+// event (~368 -> >7,000 events/s, docs/OPERATIONS.md finding 19).
+// ponytail: if one chain still saturates, split it per Kafka partition
+// (lock key and chain head per partition) and verify each chain.
 const appendLock = 0x6175646974 // "audit"
 
 func chainHash(prevHash, record string) string {
@@ -65,6 +66,63 @@ func (l *Log) HandleEvent(ctx context.Context, env events.Envelope) error {
 			`INSERT INTO audit_log (record, hash) VALUES ($1, $2)
 			 ON CONFLICT (((record::jsonb) ->> 'id')) DO NOTHING`,
 			string(record), chainHash(prev, string(record)))
+		return err
+	})
+}
+
+// HandleBatch appends many events in one transaction: one lock, one
+// fsync. Events already in the log (redelivery) are skipped, so the hashes
+// computed here are exactly the rows inserted.
+func (l *Log) HandleBatch(ctx context.Context, envs []events.Envelope) error {
+	ids := make([]string, 0, len(envs))
+	records := make(map[string]string, len(envs))
+	for _, env := range envs {
+		if env.ID == "" {
+			return eventbus.Permanent(errors.New("event without id"))
+		}
+		if _, dup := records[env.ID]; dup {
+			continue // the same event twice in one batch
+		}
+		record, err := json.Marshal(env)
+		if err != nil {
+			return eventbus.Permanent(fmt.Errorf("encode event: %w", err))
+		}
+		ids, records[env.ID] = append(ids, env.ID), string(record)
+	}
+	return pgx.BeginFunc(ctx, l.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, appendLock); err != nil {
+			return err
+		}
+		rows, _ := tx.Query(ctx, `SELECT (record::jsonb) ->> 'id' FROM audit_log WHERE ((record::jsonb) ->> 'id') = ANY($1)`, ids)
+		seen, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		for _, id := range seen {
+			delete(records, id)
+		}
+		var prev string
+		err = tx.QueryRow(ctx, `SELECT hash FROM audit_log ORDER BY seq DESC LIMIT 1`).Scan(&prev)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		var recs, hashes []string
+		for _, id := range ids { // delivery order
+			rec, ok := records[id]
+			if !ok {
+				continue
+			}
+			prev = chainHash(prev, rec)
+			recs, hashes = append(recs, rec), append(hashes, prev)
+		}
+		if len(recs) == 0 {
+			return nil
+		}
+		// WITH ORDINALITY keeps the array order, so seq follows the chain.
+		_, err = tx.Exec(ctx,
+			`INSERT INTO audit_log (record, hash)
+			 SELECT r, h FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS t(r, h, n) ORDER BY n`,
+			recs, hashes)
 		return err
 	})
 }
