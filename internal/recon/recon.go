@@ -1,12 +1,22 @@
 // Package recon cross-checks money records across services. It reads
 // other services' databases directly, read-only.
-// ponytail: that is the reporting path, not the service path - in
-// production point the *_DATABASE_URLs at read replicas. Each run scans
-// everything; switch to per-day windows once the ledger is large.
+// In production the *_DATABASE_URLs point at standbys (the prod overlay
+// uses postgres-ha-ro), never at the primary.
+//
+// Standbys lag, and two reads may land on two standbys at different
+// points. Reading "payment completed" on a fresh standby and the ledger on
+// a stale one would report a missing deposit that is not missing. Every
+// database lives in one Postgres cluster with one WAL stream, so positions
+// compare: each owner read notes the WAL position its standby had
+// replayed, and the ledger is read only from a connection that has
+// replayed at least that far.
+// ponytail: each run scans everything; switch to per-day windows once the
+// ledger is large.
 package recon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -90,21 +100,22 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 	// start: anything an owner calls settled already has its ledger rows,
 	// and ledger rows of records the owners have not seen yet are ignored.
 	cutoff := time.Now()
+	var lsns []string
 	topExp, topFlight, err := expectations(ctx, s.src.Payments,
-		`SELECT id::text, status, amount_cents FROM payments`, map[string]bool{"completed": true}, map[string]bool{"captured": true})
+		`SELECT id::text, status, amount_cents FROM payments`, map[string]bool{"completed": true}, map[string]bool{"captured": true}, &lsns)
 	if err != nil {
 		return nil, fmt.Errorf("payments: %w", err)
 	}
 	poExp, poFlight, err := expectations(ctx, s.src.Payments,
 		`SELECT id::text, status, amount_cents FROM payouts`, map[string]bool{"completed": true},
-		map[string]bool{"pending": true, "debited": true, "reversing": true})
+		map[string]bool{"pending": true, "debited": true, "reversing": true}, &lsns)
 	if err != nil {
 		return nil, fmt.Errorf("payouts: %w", err)
 	}
 	fxExp, fxFlight, err := expectations(ctx, s.src.Fx,
 		`SELECT id::text, CASE WHEN transaction_id IS NOT NULL THEN 'executed'
 		                       WHEN from_wallet_id IS NOT NULL THEN 'claimed' ELSE 'open' END, amount_out_cents FROM quotes`,
-		map[string]bool{"executed": true}, map[string]bool{"claimed": true})
+		map[string]bool{"executed": true}, map[string]bool{"claimed": true}, &lsns)
 	if err != nil {
 		return nil, fmt.Errorf("fx: %w", err)
 	}
@@ -112,13 +123,22 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 	// captured amount in the ledger; an approved one may be mid-clearing.
 	cardExp, cardFlight, err := expectations(ctx, s.src.Cards,
 		`SELECT hold_id::text, status, captured_cents FROM authorizations WHERE hold_id IS NOT NULL`,
-		map[string]bool{"captured": true}, map[string]bool{"approved": true})
+		map[string]bool{"captured": true}, map[string]bool{"approved": true}, &lsns)
 	if err != nil {
 		return nil, fmt.Errorf("cards: %w", err)
 	}
 
+	wallet, err := s.src.Wallet.Acquire(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("wallet: %w", err)
+	}
+	defer wallet.Release()
+	if err := caughtUp(ctx, wallet, lsns); err != nil {
+		return nil, err
+	}
+
 	topAct, poAct, fxAct, cardAct := map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
-	rows, _ := s.src.Wallet.Query(ctx,
+	rows, _ := wallet.Query(ctx,
 		`SELECT idempotency_key, type, amount_cents FROM wallet_transactions
 		 WHERE created_at < $1 AND (idempotency_key LIKE 'payment:%' OR idempotency_key LIKE 'payout:%'
 		    OR idempotency_key LIKE 'payout-reversal:%' OR idempotency_key LIKE 'card-capture:%'
@@ -161,7 +181,7 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 
 	// Inside wallet-service: every balance equals its own ledger (one
 	// snapshot, so no in-flight problem).
-	rows, _ = s.src.Wallet.Query(ctx,
+	rows, _ = wallet.Query(ctx,
 		`SELECT w.id::text, coalesce(l.s, 0), w.balance_cents FROM wallets w
 		 LEFT JOIN (SELECT wallet_id, sum(CASE WHEN type IN ('deposit','transfer_in','exchange_in') THEN amount_cents ELSE -amount_cents END) s
 		            FROM wallet_transactions GROUP BY wallet_id) l ON l.wallet_id = w.id
@@ -175,14 +195,14 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 	if err != nil {
 		return nil, fmt.Errorf("balances: %w", err)
 	}
-	if err := s.src.Wallet.QueryRow(ctx, `SELECT count(*) FROM wallets`).Scan(&n); err != nil {
+	if err := wallet.QueryRow(ctx, `SELECT count(*) FROM wallets`).Scan(&n); err != nil {
 		return nil, fmt.Errorf("balances: %w", err)
 	}
 	rep.Checked["balances"] = n
 
 	// Double-entry: each wallet equals its account's entries, and all
 	// entries of a currency sum to zero (no money created or destroyed).
-	rows, _ = s.src.Wallet.Query(ctx,
+	rows, _ = wallet.Query(ctx,
 		`SELECT w.id::text, coalesce(e.s, 0), w.balance_cents FROM wallets w
 		 LEFT JOIN (SELECT account, sum(amount_cents)::bigint s FROM ledger_entries
 		            WHERE account LIKE 'wallet:%' GROUP BY account) e ON e.account = 'wallet:' || w.id
@@ -195,7 +215,7 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 		return nil, fmt.Errorf("ledger: %w", err)
 	}
 	rep.Checked["ledger"] = n
-	rows, _ = s.src.Wallet.Query(ctx, `SELECT currency, sum(amount_cents)::bigint FROM ledger_entries GROUP BY currency`)
+	rows, _ = wallet.Query(ctx, `SELECT currency, sum(amount_cents)::bigint FROM ledger_entries GROUP BY currency`)
 	var cur string
 	var total int64
 	_, err = pgx.ForEachRow(rows, []any{&cur, &total}, func() error {
@@ -210,7 +230,7 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 	}
 
 	// Held amount on each wallet equals its pending holds.
-	rows, _ = s.src.Wallet.Query(ctx,
+	rows, _ = wallet.Query(ctx,
 		`SELECT w.id::text, coalesce(h.s, 0), w.held_cents FROM wallets w
 		 LEFT JOIN (SELECT wallet_id, sum(amount_cents)::bigint s FROM holds WHERE status = 'pending' GROUP BY wallet_id) h
 		        ON h.wallet_id = w.id
@@ -229,12 +249,17 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 // expectations reads (id, status, amount) rows: settled statuses expect
 // their amount in the ledger, in-flight ones are skipped, everything else
 // expects nothing (absent = 0).
-func expectations(ctx context.Context, db *pgxpool.Pool, query string, settled, inFlight map[string]bool) (map[string]int64, map[string]bool, error) {
+func expectations(ctx context.Context, db *pgxpool.Pool, query string, settled, inFlight map[string]bool, lsns *[]string) (map[string]int64, map[string]bool, error) {
 	exp, flight := map[string]int64{}, map[string]bool{}
-	rows, _ := db.Query(ctx, query)
+	conn, err := db.Acquire(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer conn.Release()
+	rows, _ := conn.Query(ctx, query)
 	var id, st string
 	var amount int64
-	_, err := pgx.ForEachRow(rows, []any{&id, &st, &amount}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&id, &st, &amount}, func() error {
 		switch {
 		case settled[st]:
 			exp[id] = amount
@@ -243,5 +268,31 @@ func expectations(ctx context.Context, db *pgxpool.Pool, query string, settled, 
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, nil, err
+	}
+	// Read after the query on the same connection: an upper bound of the
+	// state the query saw.
+	var lsn string
+	err = conn.QueryRow(ctx, walPosition).Scan(&lsn)
+	*lsns = append(*lsns, lsn)
 	return exp, flight, err
+}
+
+const walPosition = `SELECT (CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn() ELSE pg_current_wal_lsn() END)::text`
+
+// caughtUp waits until conn's server has replayed every position in lsns.
+func caughtUp(ctx context.Context, conn *pgxpool.Conn, lsns []string) error {
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var ok bool
+		err := conn.QueryRow(ctx, `SELECT bool_and(l::pg_lsn <= (`+walPosition+`)::pg_lsn) FROM unnest($1::text[]) l`, lsns).Scan(&ok)
+		if err != nil || ok {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return errors.New("wallet standby too far behind the owners' standbys")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
