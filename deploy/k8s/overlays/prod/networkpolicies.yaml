@@ -253,7 +253,7 @@ spec:
     - from:
         - podSelector:
             matchExpressions:
-              - {key: app.kubernetes.io/name, operator: In, values: [gateway-service, risk-service]}
+              - {key: app.kubernetes.io/name, operator: In, values: [gateway-service, risk-service, auth-service]}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

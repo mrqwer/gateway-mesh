@@ -238,6 +238,7 @@ services:
     deploy: {replicas: "${AUTH_REPLICAS:-2}"}
     depends_on:
       consul: {condition: service_healthy}
+      redis: {condition: service_healthy}
       user-service: {condition: service_started}
 
   user-service:

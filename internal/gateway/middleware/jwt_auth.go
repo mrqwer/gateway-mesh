@@ -1,17 +1,35 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/mrqwer/gateway-mesh/pkg/authtoken"
+	"github.com/mrqwer/gateway-mesh/pkg/resilience"
 )
 
-// JWTAuth validates the bearer token issued by auth-service (same jwt/v5
-// library on both sides - HS256 is wire-compatible across major versions
-// of this library, but keeping both sides on v5 avoids relying on that).
-func JWTAuth(secret string) gin.HandlerFunc {
+// Generations reads a user's token generation (authtoken.Revocations).
+type Generations interface {
+	Generation(ctx context.Context, userID string) (int64, error)
+}
+
+const revocationBudget = 50 * time.Millisecond
+
+// JWTAuth accepts access tokens issued by auth-service (never refresh
+// tokens) whose generation is still the user's: "log out everywhere"
+// takes effect on the next request, not when the token expires. gens nil
+// skips that check.
+//
+// Redis down: the check fails open (breaker, like the rate limiter). An
+// access token lives 15 minutes, so the worst case is a logged-out token
+// working until then during an outage; failing closed would log every
+// user out instead.
+func JWTAuth(secret string, gens Generations) gin.HandlerFunc {
+	breaker := resilience.NewBreaker("redis-revocation")
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
 		if authHeader == "" {
@@ -25,33 +43,26 @@ func JWTAuth(secret string) gin.HandlerFunc {
 			return
 		}
 
-		token, err := jwt.Parse(parts[1], func(token *jwt.Token) (interface{}, error) {
-			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-				return nil, jwt.ErrSignatureInvalid
-			}
-			return []byte(secret), nil
-		})
-		if err != nil || !token.Valid {
+		claims, err := authtoken.Parse(secret, parts[1], authtoken.Access)
+		if err != nil {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "INVALID_TOKEN", "message": "invalid or expired token"}})
 			return
 		}
 
-		claims, ok := token.Claims.(jwt.MapClaims)
-		if !ok {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "INVALID_TOKEN", "message": "invalid token claims"}})
-			return
+		if gens != nil {
+			gen, err := breaker.Execute(func() (any, error) {
+				ctx, cancel := context.WithTimeout(c.Request.Context(), revocationBudget)
+				defer cancel()
+				return gens.Generation(ctx, claims.UserID)
+			})
+			if err == nil && gen.(int64) != claims.Gen {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "TOKEN_REVOKED", "message": "session ended, log in again"}})
+				return
+			}
 		}
 
-		userID, _ := claims["user_id"].(string)
-		if userID == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": gin.H{"code": "INVALID_TOKEN", "message": "token missing user_id claim"}})
-			return
-		}
-
-		c.Set("userID", userID)
-		if email, ok := claims["email"].(string); ok {
-			c.Set("email", email)
-		}
+		c.Set("userID", claims.UserID)
+		c.Set("email", claims.Email)
 		c.Next()
 	}
 }

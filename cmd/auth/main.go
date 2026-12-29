@@ -3,10 +3,14 @@ package main
 import (
 	"context"
 	"log"
+	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/mrqwer/gateway-mesh/internal/auth/handler"
 	"github.com/mrqwer/gateway-mesh/internal/auth/repository"
 	"github.com/mrqwer/gateway-mesh/internal/auth/service"
+	"github.com/mrqwer/gateway-mesh/pkg/authtoken"
 	"github.com/mrqwer/gateway-mesh/pkg/bootstrap"
 	"github.com/mrqwer/gateway-mesh/pkg/resilience"
 	"github.com/mrqwer/gateway-mesh/pkg/svcconfig"
@@ -29,7 +33,9 @@ func main() {
 	defer func() { _ = userConn.Close() }()
 
 	repo := repository.NewAuthRepository(userpb.NewUserServiceClient(userConn))
-	authSvc := service.NewAuthService(repo, svc.Config.JWTSecret, svc.Config.JWTAccessTTL, svc.Config.JWTRefreshTTL)
+	rdb := redis.NewClient(&redis.Options{Addr: svc.Config.RedisAddr, ContextTimeoutEnabled: true, DialTimeout: 200 * time.Millisecond})
+	defer func() { _ = rdb.Close() }()
+	authSvc := service.NewAuthService(repo, authtoken.NewRevocations(rdb), svc.Config.JWTSecret, svc.Config.JWTAccessTTL, svc.Config.JWTRefreshTTL)
 	h := handler.NewAuthHandler(authSvc)
 	authpb.RegisterAuthServiceServer(svc.GRPCServer, h)
 

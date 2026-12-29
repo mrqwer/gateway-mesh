@@ -11,6 +11,7 @@ import (
 
 	"github.com/mrqwer/gateway-mesh/internal/gateway/handlers"
 	"github.com/mrqwer/gateway-mesh/internal/gateway/middleware"
+	"github.com/mrqwer/gateway-mesh/pkg/authtoken"
 	"github.com/mrqwer/gateway-mesh/pkg/ratelimit"
 	"github.com/mrqwer/gateway-mesh/pkg/registry"
 	"github.com/mrqwer/gateway-mesh/pkg/svcconfig"
@@ -43,7 +44,7 @@ func NewGateway(ctx context.Context, cfg *svcconfig.Config, logger *zap.Logger, 
 	})
 	limiter := ratelimit.NewLimiter(redisClient, cfg.RateLimitRPS, cfg.RateLimitBurst)
 
-	router := setupRouter(clients, logger, metrics, cfg, limiter)
+	router := setupRouter(clients, logger, metrics, cfg, limiter, authtoken.NewRevocations(redisClient))
 
 	return &Gateway{
 		Router:  router,
@@ -64,7 +65,7 @@ func (g *Gateway) Close() {
 	}
 }
 
-func setupRouter(clients *handlers.ServiceClients, logger *zap.Logger, metrics *telemetry.Metrics, cfg *svcconfig.Config, limiter *ratelimit.Limiter) *gin.Engine {
+func setupRouter(clients *handlers.ServiceClients, logger *zap.Logger, metrics *telemetry.Metrics, cfg *svcconfig.Config, limiter *ratelimit.Limiter, gens middleware.Generations) *gin.Engine {
 	router := gin.New()
 	// gin trusts X-Forwarded-For from *any* peer by default, which lets a
 	// client pick its own "IP" and walk straight past the per-IP rate
@@ -97,10 +98,11 @@ func setupRouter(clients *handlers.ServiceClients, logger *zap.Logger, metrics *
 			public.POST("/register", handlers.RegisterUser(clients))
 			public.POST("/login", handlers.LoginUser(clients))
 			public.POST("/refresh", handlers.RefreshToken(clients))
+			public.POST("/logout", handlers.Logout(clients))
 		}
 
 		protected := api.Group("/")
-		protected.Use(middleware.JWTAuth(cfg.JWTSecret), byUser)
+		protected.Use(middleware.JWTAuth(cfg.JWTSecret, gens), byUser)
 		{
 			protected.GET("/users/me", handlers.GetMyProfile(clients))
 

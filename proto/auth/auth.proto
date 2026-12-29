@@ -23,6 +23,13 @@ service AuthService {
       post: "/v1/auth/refresh"
     };
   }
+
+  // Revokes the session of refresh_token, or every token of its user.
+  rpc Logout(LogoutRequest) returns (LogoutResponse) {
+    option (google.api.http) = {
+      post: "/v1/auth/logout"
+    };
+  }
 }
 
 // Messages
@@ -54,3 +61,9 @@ message RefreshTokenResponse {
   string access_token = 1;
 }
 
+message LogoutRequest {
+  string refresh_token = 1;
+  bool all_sessions = 2;
+}
+
+message LogoutResponse {}

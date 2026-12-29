@@ -281,5 +281,19 @@ REPORTS=$(curl -s "$BASE_URL/api/v1/analytics/reports" -H "$AUTH")
 if echo "$REPORTS" | grep -q 'wallet_tx_deposit:USD' && echo "$REPORTS" | grep -q 'wallet_tx_exchange_out:USD'; then
   pass "analytics keeps currencies apart"; else fail "analytics keeps currencies apart"; fi
 
+echo "--- sessions ---"
+code() { curl -s -o /dev/null -w "%{http_code}" "$@"; }
+assert_eq "refresh token refused as access token" "401" "$(code "$BASE_URL/api/v1/users/me" -H "Authorization: Bearer $REFRESH")"
+assert_eq "access token refused for refresh" "401" "$(code -X POST "$BASE_URL/api/v1/auth/refresh" -H 'Content-Type: application/json' -d "{\"refresh_token\":\"$TOKEN\"}")"
+S2=$(curl -s -X POST "$BASE_URL/api/v1/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$EMAIL\",\"password\":\"smoketestpass1\"}")
+S2_TOKEN=$(echo "$S2" | jget "['access_token']"); S2_REFRESH=$(echo "$S2" | jget "['refresh_token']")
+assert_eq "logout" "204" "$(code -X POST "$BASE_URL/api/v1/auth/logout" -H 'Content-Type: application/json' -d "{\"refresh_token\":\"$S2_REFRESH\"}")"
+assert_eq "logged-out refresh token refused" "401" "$(code -X POST "$BASE_URL/api/v1/auth/refresh" -H 'Content-Type: application/json' -d "{\"refresh_token\":\"$S2_REFRESH\"}")"
+assert_eq "other session unaffected by logout" "200" "$(code -X POST "$BASE_URL/api/v1/auth/refresh" -H 'Content-Type: application/json' -d "{\"refresh_token\":\"$REFRESH\"}")"
+assert_eq "logout everywhere" "204" "$(code -X POST "$BASE_URL/api/v1/auth/logout" -H 'Content-Type: application/json' -d "{\"refresh_token\":\"$REFRESH\",\"all_sessions\":true}")"
+assert_eq "access token dead at once after logout everywhere" "401" "$(code "$BASE_URL/api/v1/users/me" -H "Authorization: Bearer $S2_TOKEN")"
+S3_TOKEN=$(curl -s -X POST "$BASE_URL/api/v1/auth/login" -H 'Content-Type: application/json' -d "{\"email\":\"$EMAIL\",\"password\":\"smoketestpass1\"}" | jget "['access_token']")
+assert_eq "new login works after logout everywhere" "200" "$(code "$BASE_URL/api/v1/users/me" -H "Authorization: Bearer $S3_TOKEN")"
+
 echo "=== results: $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ]

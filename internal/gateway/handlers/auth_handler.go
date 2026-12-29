@@ -77,3 +77,23 @@ func RefreshToken(clients *ServiceClients) gin.HandlerFunc {
 		c.JSON(http.StatusOK, gin.H{"access_token": resp.AccessToken})
 	}
 }
+
+// Logout revokes the refresh token's session, or with all_sessions every
+// token of its user. Always 204 for a well-formed request: an unknown or
+// expired token has nothing left to revoke.
+func Logout(clients *ServiceClients) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req auth.LogoutRequest
+		if err := c.ShouldBindJSON(&req); err != nil || req.RefreshToken == "" {
+			apperr.Write(c, apperr.BadRequest("refresh_token is required"))
+			return
+		}
+		ctx, cancel := withTimeout(c)
+		defer cancel()
+		if _, err := clients.Auth.Logout(ctx, &req); err != nil {
+			apperr.Write(c, err)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	}
+}

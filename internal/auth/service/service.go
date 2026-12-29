@@ -5,10 +5,10 @@ import (
 	"errors"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/mrqwer/gateway-mesh/internal/auth/repository"
+	"github.com/mrqwer/gateway-mesh/pkg/authtoken"
 )
 
 // ErrInvalidCredentials is returned for both "no such user" and "wrong
@@ -18,14 +18,15 @@ var ErrInvalidCredentials = errors.New("invalid credentials")
 var ErrInvalidRefreshToken = errors.New("invalid refresh token")
 
 type AuthService struct {
-	Repo       *repository.AuthRepository
-	JWTSecret  string
-	AccessTTL  time.Duration
-	RefreshTTL time.Duration
+	Repo        *repository.AuthRepository
+	Revocations *authtoken.Revocations
+	JWTSecret   string
+	AccessTTL   time.Duration
+	RefreshTTL  time.Duration
 }
 
-func NewAuthService(repo *repository.AuthRepository, secret string, accessTTL, refreshTTL time.Duration) *AuthService {
-	return &AuthService{Repo: repo, JWTSecret: secret, AccessTTL: accessTTL, RefreshTTL: refreshTTL}
+func NewAuthService(repo *repository.AuthRepository, rev *authtoken.Revocations, secret string, accessTTL, refreshTTL time.Duration) *AuthService {
+	return &AuthService{Repo: repo, Revocations: rev, JWTSecret: secret, AccessTTL: accessTTL, RefreshTTL: refreshTTL}
 }
 
 // Register creates the user via user-service, then issues the same token
@@ -38,11 +39,7 @@ func (s *AuthService) Register(ctx context.Context, name, email, password string
 		return "", "", "", err // propagate user-service's status (e.g. AlreadyExists) as-is
 	}
 
-	accessToken, err = s.issueToken(user.Id, user.Email, s.AccessTTL)
-	if err != nil {
-		return "", "", "", err
-	}
-	refreshToken, err = s.issueToken(user.Id, user.Email, s.RefreshTTL)
+	accessToken, refreshToken, err = s.issuePair(ctx, user.Id, user.Email)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -60,50 +57,50 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (string
 		return "", "", ErrInvalidCredentials
 	}
 
-	accessToken, err := s.issueToken(user.Id, user.Email, s.AccessTTL)
-	if err != nil {
-		return "", "", err
-	}
-
-	refreshToken, err := s.issueToken(user.Id, user.Email, s.RefreshTTL)
-	if err != nil {
-		return "", "", err
-	}
-
-	return accessToken, refreshToken, nil
+	return s.issuePair(ctx, user.Id, user.Email)
 }
 
-func (s *AuthService) Refresh(refreshToken string) (string, error) {
-	token, err := jwt.Parse(refreshToken, func(token *jwt.Token) (interface{}, error) {
-		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, jwt.ErrSignatureInvalid
+// Refresh trades a live refresh token for a new access token. Revocation
+// is checked here, every time: this is where a logged-out session ends.
+// ponytail: no rotation (a new refresh token per use, reuse = theft
+// detected); add it if refresh tokens leave trusted devices.
+func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (string, error) {
+	c, err := authtoken.Parse(s.JWTSecret, refreshToken, authtoken.Refresh)
+	if err != nil {
+		return "", ErrInvalidRefreshToken
+	}
+	if err := s.Revocations.Check(ctx, c); err != nil {
+		if errors.Is(err, authtoken.ErrInvalid) {
+			return "", ErrInvalidRefreshToken
 		}
-		return []byte(s.JWTSecret), nil
-	})
-	if err != nil || !token.Valid {
-		return "", ErrInvalidRefreshToken
+		return "", err
 	}
-
-	claims, ok := token.Claims.(jwt.MapClaims)
-	if !ok {
-		return "", ErrInvalidRefreshToken
-	}
-
-	userID, _ := claims["user_id"].(string)
-	email, _ := claims["email"].(string)
-	if userID == "" || email == "" {
-		return "", ErrInvalidRefreshToken
-	}
-
-	return s.issueToken(userID, email, s.AccessTTL)
+	return authtoken.Issue(s.JWTSecret, authtoken.Access, c.UserID, c.Email, c.Gen, s.AccessTTL)
 }
 
-func (s *AuthService) issueToken(userID, email string, ttl time.Duration) (string, error) {
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
-		"user_id": userID,
-		"email":   email,
-		"exp":     time.Now().Add(ttl).Unix(),
-	})
+// Logout revokes the session of this refresh token, or with all every
+// token of its user (access tokens too: the gateway checks generations).
+// An invalid or expired token has nothing left to revoke: no error, so
+// logout is safe to retry.
+func (s *AuthService) Logout(ctx context.Context, refreshToken string, all bool) error {
+	c, err := authtoken.Parse(s.JWTSecret, refreshToken, authtoken.Refresh)
+	if err != nil {
+		return nil
+	}
+	if all {
+		return s.Revocations.RevokeAll(ctx, c.UserID)
+	}
+	return s.Revocations.Revoke(ctx, c)
+}
 
-	return token.SignedString([]byte(s.JWTSecret))
+func (s *AuthService) issuePair(ctx context.Context, userID, email string) (access, refresh string, err error) {
+	gen, err := s.Revocations.Generation(ctx, userID)
+	if err != nil {
+		return "", "", err
+	}
+	if access, err = authtoken.Issue(s.JWTSecret, authtoken.Access, userID, email, gen, s.AccessTTL); err != nil {
+		return "", "", err
+	}
+	refresh, err = authtoken.Issue(s.JWTSecret, authtoken.Refresh, userID, email, gen, s.RefreshTTL)
+	return access, refresh, err
 }

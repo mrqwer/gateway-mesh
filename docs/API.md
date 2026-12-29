@@ -69,7 +69,8 @@ Public.
 ```
 
 Access tokens expire in 15 minutes by default (`JWT_ACCESS_TTL_MIN`), refresh tokens
-in 7 days (`JWT_REFRESH_TTL_HOURS`).
+in 7 days (`JWT_REFRESH_TTL_HOURS`). The two are not interchangeable (`typ` claim):
+a refresh token is refused on API calls, an access token on `/auth/refresh`.
 
 ### `POST /api/v1/auth/refresh`
 Public (the refresh token itself is the credential).
@@ -79,7 +80,18 @@ Public (the refresh token itself is the credential).
 { "refresh_token": "eyJ..." }
 // 200
 { "access_token": "eyJ..." }
-// 401 if expired/invalid
+// 401 if expired/invalid/revoked
+```
+
+### `POST /api/v1/auth/logout`
+Public (the refresh token is the credential). Revokes that session's refresh
+token; its access token runs out on its own (≤ 15 min). With `all_sessions`,
+every token of the user dies at once, access tokens included (the gateway checks
+the user's token generation in Redis; if Redis is down that check fails open).
+Always `204` for a well-formed request, so it is safe to retry.
+
+```json
+{ "refresh_token": "eyJ...", "all_sessions": false }
 ```
 
 ## Users
