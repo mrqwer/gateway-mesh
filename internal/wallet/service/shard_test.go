@@ -26,7 +26,7 @@ func TestCrossShardTransfer(t *testing.T) {
 	ctx := context.Background()
 	p0, p1 := walletdbtest.Pool(t), walletdbtest.Pool(t)
 	r0, r1 := repository.NewWalletRepository(p0), repository.NewWalletRepository(p1)
-	s := NewWalletService([]*repository.WalletRepository{r0, r1}, RiskPolicy{}, zap.NewNop())
+	s := NewWalletService([]*repository.WalletRepository{r0, r1}, shard.Even(2), RiskPolicy{}, zap.NewNop())
 
 	alice, _ := s.CreateWallet(ctx, userOn(s.m, 0), "USD")
 	bob, _ := s.CreateWallet(ctx, userOn(s.m, 1), "USD")

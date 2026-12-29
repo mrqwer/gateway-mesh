@@ -146,7 +146,7 @@ pods does nothing. Wallets are spread over physical databases (`internal/wallet/
 |---|---|---|
 | Placement | 4096 logical shards, `fnv32(user_id) % 4096`; a user's later wallets join the first one's shard | Every exchange between a user's own wallets stays one local transaction |
 | Routing | The logical shard is in the id: wallet and hold ids are UUIDv8 with it in the top 12 bits | No lookup table or directory service on the hot path; any pod routes any id |
-| Physical map | Contiguous ranges: `physical = logical * N / 4096` | Going from N to M databases moves whole ranges, nothing is rehashed |
+| Physical map | Explicit contiguous ranges, `WALLET_SHARD_MAP` (`start=db,...`; default equal ranges). Growing splits a range onto a new database | Doubling moves half the wallets. The formula `logical * N / 4096` would shift every boundary and move three quarters (`TestSplitMovesOnlyTheNewHalves`) |
 | Legacy | UUIDv4 ids (created before sharding) live in shard 0 | No backfill needed to turn sharding on |
 | Cross-shard P2P | Sender's shard: debit + journal into `system:transit:<CUR>` + `outgoing_transfers` row, one commit. Receiver's shard: credit from transit, idempotent by `transit:<transfer id>`; then the row is marked delivered. Immediate attempt, `DeliverLoop` retries transient errors; a permanent refusal (receiver wallet missing, currency differs) returns the money to the sender under `transit-return:<id>`, status `returned` | No distributed transaction (2PC blocks on a dead coordinator). Money is never in two places: in flight it sits in transit. The receiver is checked before the debit, so the transfer can only move forward |
 | Recon | Books balance per shard; `transit` check per transfer: delivered => credit present, returned => sender's refund present (both => double, flagged), pending > 5 min => flagged as stuck | Transit nets to zero over the shards once nothing is in flight |
@@ -159,9 +159,22 @@ Measured on the stand (2 shards in one Postgres, 300 rps target, 5% P2P to rando
 users): 697 cross-shard transfers, none left pending, p99 32 ms for transfers,
 recon clean. A planted "delivered" row without its credit was flagged.
 
-Not automated yet: growing N is a manual procedure: copy the moving logical range to the
-new database (logical replication), stop writes to that range briefly, switch
-`WALLET_SHARD_URLS`. Automate it before the first real reshard.
+Growing N (not automated yet). `shard.Map.Moves(old, new)` gives the plan:
+which logical ranges change database. Moving one range R from database A to B:
+
+1. Freeze R: wallet-service answers `Unavailable` (clients retry) for wallets in R.
+   Seconds, not minutes: everything below is bounded by R's size.
+2. Wait until no cross-shard transfer from R is `pending` (DeliverLoop drains them).
+3. Copy R's rows to B: `wallets`, `wallet_transactions` (history and idempotency
+   keys, so a retried request still dedupes), `wallet_holds` (card holds live for
+   days and move with the wallet), `outgoing_transfers`.
+4. Books: journals are not copied. One local transfer's journal can touch a wallet in
+   R and one that stays, so it cannot be split. Instead, per wallet, A posts a
+   closing journal (wallet → `system:reshard:<CUR>`) and B an opening one
+   (`system:reshard:<CUR>` → wallet). Each database stays balanced; the reshard
+   accounts net to zero across them, like transit.
+5. Switch `WALLET_SHARD_MAP`, unfreeze. A keeps R's rows, marked moved, as an
+   archive that recon skips.
 
 ## 6. Data ownership: database-per-service
 

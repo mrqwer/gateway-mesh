@@ -41,8 +41,8 @@ type WalletService struct {
 	logger *zap.Logger
 }
 
-func NewWalletService(shards []*repository.WalletRepository, risk RiskPolicy, logger *zap.Logger) *WalletService {
-	return &WalletService{shards: shards, m: shard.Map{N: len(shards)}, risk: risk, logger: logger}
+func NewWalletService(shards []*repository.WalletRepository, m shard.Map, risk RiskPolicy, logger *zap.Logger) *WalletService {
+	return &WalletService{shards: shards, m: m, risk: risk, logger: logger}
 }
 
 // at is the shard holding a wallet or hold id.

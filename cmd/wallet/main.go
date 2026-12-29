@@ -14,6 +14,7 @@ import (
 	"github.com/mrqwer/gateway-mesh/internal/wallet/handler"
 	"github.com/mrqwer/gateway-mesh/internal/wallet/repository"
 	"github.com/mrqwer/gateway-mesh/internal/wallet/service"
+	"github.com/mrqwer/gateway-mesh/internal/wallet/shard"
 	migrations "github.com/mrqwer/gateway-mesh/migrations/wallet"
 	"github.com/mrqwer/gateway-mesh/pkg/bootstrap"
 	"github.com/mrqwer/gateway-mesh/pkg/db"
@@ -52,7 +53,14 @@ func main() {
 		FailOpenMaxCents: int64(svc.Config.Int("RISK_FAIL_OPEN_MAX_CENTS", 10_000)),
 	}
 
-	walletSvc := service.NewWalletService(shards, riskPolicy, svc.Logger)
+	shardMap := shard.Even(len(shards))
+	if spec := svc.Config.String("WALLET_SHARD_MAP", ""); spec != "" {
+		if shardMap, err = shard.ParseMap(spec, len(shards)); err != nil {
+			log.Fatalf("WALLET_SHARD_MAP: %v", err)
+		}
+	}
+	svc.Logger.Info("wallet shard map", zap.String("map", shardMap.String()))
+	walletSvc := service.NewWalletService(shards, shardMap, riskPolicy, svc.Logger)
 	svc.RunInBackground(walletSvc.ExpireLoop(5 * time.Second))
 	svc.RunInBackground(walletSvc.DeliverLoop(time.Second))
 	for i, p := range pools {
@@ -72,8 +80,10 @@ func main() {
 // extraShards connects and migrates wallet shards 1..N-1. WALLET_SHARD_URLS
 // lists them (comma-separated), WALLET_SHARD_MIGRATE_URLS their direct,
 // non-pooled URLs in the same order. Shard 0 is DATABASE_URL.
-// The list only grows, and only together with moving the logical shards
-// it takes over (shard.Map): adding a URL alone reroutes existing wallets.
+// The list only grows. WALLET_SHARD_MAP says which logical ranges each
+// database holds (default: equal ranges); change it only together with
+// moving those ranges' data, or existing wallets are routed to a
+// database that does not have them.
 func extraShards(ctx context.Context, svc *bootstrap.Service) []*pgxpool.Pool {
 	urls := split(svc.Config.String("WALLET_SHARD_URLS", ""))
 	migrate := split(svc.Config.String("WALLET_SHARD_MIGRATE_URLS", ""))

@@ -355,8 +355,5 @@ sum, and ledger rows written during the run == events processed by analytics
 - [ ] Increase `domain-events`' partition count before scaling notification/analytics
       consumer replicas past the current partition count (3) — extra consumers in a
       group beyond the partition count sit idle.
-- [ ] Move `RATE_LIMIT_RPS`/`RATE_LIMIT_BURST` from IP-keyed to user-keyed for
-      authenticated routes if CGNAT/corporate-proxy false positives become a real
-      problem (see §4 above).
 - [ ] Wire `deploy/observability/alert_rules.yml` into a real Alertmanager +
       on-call rotation before this is anyone's actual production system.
