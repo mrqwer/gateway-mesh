@@ -154,16 +154,20 @@ func (s *WalletService) Transfer(ctx context.Context, fromWalletID, toWalletID s
 }
 
 func (s *WalletService) deliver(ctx context.Context, from int, o repository.Outgoing) error {
-	if err := s.at(o.ToWalletID).ReceiveCrossShard(ctx, o); err != nil {
+	err := s.at(o.ToWalletID).ReceiveCrossShard(ctx, o)
+	if errors.Is(err, repository.ErrNotFound) || errors.Is(err, repository.ErrCurrencyMismatch) {
+		// Permanent: retrying cannot help. The failed credit rolled back,
+		// and an earlier successful one would have been found by its key
+		// first, so the receiver holds none of this money.
+		s.logger.Warn("cross-shard transfer refused by the receiver, returning it", zap.String("transfer_id", o.ID), zap.Error(err))
+		return s.shards[from].ReturnCrossShard(ctx, o, err.Error())
+	}
+	if err != nil {
 		return err
 	}
 	return s.shards[from].MarkDelivered(ctx, o.ID)
 }
 
-// DeliverLoop credits cross-shard transfers whose immediate credit failed
-// (receiver shard down, pod killed between the two commits).
-// ponytail: retries forever; a receiver that can never accept (none
-// today: wallets are never deleted) would need a bounce back to the sender.
 func (s *WalletService) DeliverLoop(interval time.Duration) func(context.Context) {
 	return func(ctx context.Context) {
 		t := time.NewTicker(interval)

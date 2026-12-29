@@ -131,14 +131,16 @@ func (s *Service) run(ctx context.Context) (*reconpb.Report, error) {
 	}
 
 	// Cross-shard transfers: the sender's outgoing_transfers row is the
-	// owner, the receiver shard's transit: credit the ledger. Delivered
-	// only counts if delivered before the cutoff (the credit commits
+	// owner, the receiver shard's transit: credit (or, for a returned
+	// one, the sender's transit-return: credit) the ledger; one row with
+	// both would show double. Delivered/returned only counts if settled
+	// before the cutoff (the credit commits
 	// first, so it is older than the cutoff too); pending longer than five
 	// minutes is stuck and expects its credit.
 	trExp, trFlight := map[string]int64{}, map[string]bool{}
 	for i, w := range s.src.Wallets {
 		exp, flight, err := expectations(ctx, w,
-			`SELECT id::text, CASE WHEN status = 'delivered' AND delivered_at < '`+cutoff.UTC().Format(time.RFC3339Nano)+`'::timestamptz THEN 'delivered'
+			`SELECT id::text, CASE WHEN status IN ('delivered', 'returned') AND delivered_at < '`+cutoff.UTC().Format(time.RFC3339Nano)+`'::timestamptz THEN 'delivered'
 			                       WHEN status = 'pending' AND created_at < now() - interval '5 minutes' THEN 'stuck' ELSE 'pending' END,
 			        amount_cents FROM outgoing_transfers`,
 			map[string]bool{"delivered": true, "stuck": true}, map[string]bool{"pending": true}, &lsns)
@@ -189,7 +191,7 @@ func (s *Service) walletShard(ctx context.Context, pool *pgxpool.Pool, lsns []st
 		`SELECT idempotency_key, type, amount_cents FROM wallet_transactions
 		 WHERE created_at < $1 AND (idempotency_key LIKE 'payment:%' OR idempotency_key LIKE 'payout:%'
 		    OR idempotency_key LIKE 'payout-reversal:%' OR idempotency_key LIKE 'card-capture:%'
-		    OR idempotency_key LIKE 'transit:%'
+		    OR idempotency_key LIKE 'transit:%' OR idempotency_key LIKE 'transit-return:%'
 		    OR (idempotency_key LIKE 'fx:%' AND type = 'exchange_out'))`, cutoff)
 	var key, typ string
 	var amount int64
@@ -206,7 +208,7 @@ func (s *Service) walletShard(ctx context.Context, pool *pgxpool.Pool, lsns []st
 			fxAct[id] += amount
 		case "card-capture":
 			cardAct[id] += amount
-		case "transit":
+		case "transit", "transit-return":
 			trAct[id] += amount
 		}
 		return nil

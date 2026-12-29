@@ -420,7 +420,7 @@ func counterAccount(idemKey, currency string) string {
 		return "system:billing_revenue:" + currency
 	case "card-capture":
 		return "system:card_settlement:" + currency
-	case "transit":
+	case "transit", "transit-return":
 		return "system:transit:" + currency
 	}
 	return "system:external:" + currency

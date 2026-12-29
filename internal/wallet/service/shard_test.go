@@ -86,6 +86,25 @@ func TestCrossShardTransfer(t *testing.T) {
 		t.Fatalf("%d transfers still pending", pending)
 	}
 
+	// A receiver that can never accept (wallet gone): the transfer goes
+	// back to the sender instead of retrying forever, exactly once.
+	ghost := shard.NewID(shard.ForUser(userOn(s.m, 1)))
+	sent, err := r0.SendCrossShard(ctx, alice.ID, ghost, "USD", 500, "client:t4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loopCtx2, cancel2 := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel2()
+	s.DeliverLoop(100 * time.Millisecond)(loopCtx2)
+	if a, _ := s.GetWallet(ctx, alice.ID); a.BalanceCents != 6000 {
+		t.Fatalf("returned transfer not credited back exactly once: alice %d", a.BalanceCents)
+	}
+	var status string
+	_ = p0.QueryRow(ctx, `SELECT status FROM outgoing_transfers WHERE id = $1`, sent.ID).Scan(&status)
+	if status != "returned" {
+		t.Fatalf("status %q", status)
+	}
+
 	// Each shard's books balance on their own; transit nets to zero over
 	// the shards once nothing is in flight.
 	var t0, t1, b0, b1 int64
