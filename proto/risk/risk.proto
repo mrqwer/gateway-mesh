@@ -16,11 +16,14 @@ service RiskService {
 message AssessRequest {
   string user_id = 1;
   string wallet_id = 2;
-  string operation = 3; // withdraw | transfer
-  int64 amount_cents = 4;
+  string operation = 3; // withdraw | transfer | card | exchange
+  int64 amount_cents = 4; // minor units of currency
   // Same key as the money movement: a retried operation gets the original
   // decision back and is not counted against the limits twice.
   string idempotency_key = 5;
+  // ISO 4217 code of amount_cents; limits are in USD cents, so the amount
+  // is converted first. Empty = USD (callers older than this field).
+  string currency = 6;
 }
 
 message AssessResponse {

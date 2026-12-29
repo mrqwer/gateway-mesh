@@ -23,36 +23,53 @@ import (
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
+	"github.com/mrqwer/gateway-mesh/internal/fx"
 	"github.com/mrqwer/gateway-mesh/internal/risk/repository"
 )
 
 var ErrInvalidInput = errors.New("invalid risk assessment request")
+
+// operations are the movements checked. exchange keeps money with its
+// owner but is still checked: a blocked user must not move value, and
+// rapid exchanges are how stale quotes get arbitraged.
+var operations = map[string]bool{"withdraw": true, "transfer": true, "card": true, "exchange": true}
 
 //go:embed limits.lua
 var limitsScript string
 
 const idempotencyTTL = 24 * time.Hour
 
+// Limits are in USD cents; Rates values other currencies in USD. A zero
+// Rates (tests) treats every amount as USD.
 type Limits struct {
 	MaxSingleCents  int64
 	MaxOpsPerMinute int64
 	MaxDailyCents   int64
+	Rates           fx.Rates
 }
 
 // LimitsFromEnv reads RISK_MAX_SINGLE_CENTS, RISK_MAX_OPS_PER_MINUTE and
 // RISK_MAX_DAILY_CENTS, defaulting to $10k per operation, 30 outgoing
-// operations a minute and $50k a day.
-func LimitsFromEnv() Limits {
+// operations a minute and $50k a day, and FX_RATES (same format and
+// default as fx-service) to value other currencies.
+func LimitsFromEnv() (Limits, error) {
+	spec := os.Getenv("FX_RATES")
+	if spec == "" {
+		spec = fx.DefaultRates
+	}
+	rates, err := fx.ParseRates(spec, 0)
 	return Limits{
 		MaxSingleCents:  envInt("RISK_MAX_SINGLE_CENTS", 1_000_000),
 		MaxOpsPerMinute: envInt("RISK_MAX_OPS_PER_MINUTE", 30),
 		MaxDailyCents:   envInt("RISK_MAX_DAILY_CENTS", 5_000_000),
-	}
+		Rates:           rates,
+	}, err
 }
 
 type Assessment struct {
 	UserID, WalletID, Operation, IdempotencyKey string
-	AmountCents                                 int64
+	Currency                                    string // "" = USD
+	AmountCents                                 int64  // minor units of Currency
 }
 
 type Result struct {
@@ -81,11 +98,20 @@ func NewRiskService(store Store, rdb redis.Scripter, limits Limits, logger *zap.
 }
 
 func (s *RiskService) Assess(ctx context.Context, a Assessment) (Result, error) {
-	if a.UserID == "" || a.WalletID == "" || a.AmountCents <= 0 || (a.Operation != "withdraw" && a.Operation != "transfer" && a.Operation != "card") {
-		return Result{}, fmt.Errorf("%w: user_id, wallet_id, positive amount and operation withdraw|transfer are required", ErrInvalidInput)
+	if a.UserID == "" || a.WalletID == "" || a.AmountCents <= 0 || !operations[a.Operation] {
+		return Result{}, fmt.Errorf("%w: user_id, wallet_id, positive amount and operation withdraw|transfer|card|exchange are required", ErrInvalidInput)
 	}
 	if a.IdempotencyKey == "" {
 		a.IdempotencyKey = "anon-" + uuid.NewString() // no key: nothing to dedupe against
+	}
+
+	// From here on the amount is USD cents, also in recorded decisions.
+	if a.Currency != "" && a.Currency != "USD" && s.limits.Rates.PerUSD != nil {
+		usd, err := s.limits.Rates.ToUSDCents(a.Currency, a.AmountCents)
+		if err != nil {
+			return s.deny(ctx, a, "unknown_currency") // cannot value it: cannot let it through
+		}
+		a.AmountCents = usd
 	}
 
 	if a.AmountCents > s.limits.MaxSingleCents {

@@ -10,6 +10,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
+	"github.com/mrqwer/gateway-mesh/internal/fx"
 	"github.com/mrqwer/gateway-mesh/internal/risk/repository"
 )
 
@@ -95,5 +96,33 @@ func TestAssess_RulesAndIdempotency(t *testing.T) {
 	}
 	if len(store.denials) != 4 { // big, c, e, f
 		t.Fatalf("recorded %d denials, want 4: %v", len(store.denials), store.denials)
+	}
+}
+
+// Limits are USD: ¥150000 ($955) passes a $1000 single limit that 150000
+// "cents" would fail, 1.000 KWD ($3.26) is not read as 1000 cents, and a
+// currency without a rate is refused, not waved through as USD.
+func TestAssess_ValuesOtherCurrenciesInUSD(t *testing.T) {
+	rdb := realRedis(t)
+	rates, _ := fx.ParseRates("JPY=157,KWD=0.307", 0)
+	store := &fakeStore{blocked: map[string]string{}, denials: map[string]string{}}
+	svc := NewRiskService(store, rdb, Limits{MaxSingleCents: 100_000, MaxOpsPerMinute: 100, MaxDailyCents: 1_000_000, Rates: rates}, zap.NewNop())
+	ctx := context.Background()
+	user := uuid.NewString()
+	for _, c := range []struct {
+		cur    string
+		amount int64
+		reason string
+	}{
+		{"JPY", 150_000, ""},
+		{"JPY", 160_000, "amount_limit"}, // $1019
+		{"KWD", 1_000, ""},
+		{"XYZ", 1, "unknown_currency"},
+		{"", 100_001, "amount_limit"}, // no currency = USD
+	} {
+		r, err := svc.Assess(ctx, Assessment{UserID: user, WalletID: "w1", Operation: "exchange", Currency: c.cur, AmountCents: c.amount, IdempotencyKey: uuid.NewString()})
+		if err != nil || r.Allowed != (c.reason == "") || r.Reason != c.reason {
+			t.Errorf("%s %d: %+v %v, want reason %q", c.cur, c.amount, r, err, c.reason)
+		}
 	}
 }

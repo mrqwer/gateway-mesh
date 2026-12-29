@@ -195,11 +195,13 @@ func (s *WalletService) DeliverLoop(interval time.Duration) func(context.Context
 }
 
 // Exchange converts between the same user's wallets at quoted amounts.
-// ponytail: no risk check - money stays with its owner. Add one if FX
-// becomes a fraud vector (e.g. rate arbitrage on stale quotes).
+// Risk-checked like outgoing money (see risk-service's operations).
 func (s *WalletService) Exchange(ctx context.Context, userID, fromWalletID, toWalletID, fromCurrency, toCurrency string, amountOut, amountIn int64, idemKey string) (repository.Transaction, error) {
 	if amountOut <= 0 || amountIn <= 0 {
 		return repository.Transaction{}, ErrInvalidAmount
+	}
+	if err := s.assessOutgoing(ctx, fromWalletID, "exchange", amountOut, idemKey); err != nil {
+		return repository.Transaction{}, err
 	}
 	// Both wallets are the user's, so on one shard (CreateWallet).
 	return s.at(fromWalletID).Exchange(ctx, fromWalletID, toWalletID, userID, fromCurrency, toCurrency, amountOut, amountIn, idemKey)
@@ -276,14 +278,14 @@ func (s *WalletService) assessOutgoing(ctx context.Context, walletID, op string,
 	if err != nil {
 		return err
 	}
-	return s.checkRisk(ctx, w.UserID, walletID, op, amountCents, idemKey)
+	return s.checkRisk(ctx, w.UserID, walletID, w.Currency, op, amountCents, idemKey)
 }
 
-func (s *WalletService) checkRisk(ctx context.Context, userID, walletID, op string, amountCents int64, idemKey string) error {
+func (s *WalletService) checkRisk(ctx context.Context, userID, walletID, currency, op string, amountCents int64, idemKey string) error {
 	callCtx, cancel := context.WithTimeout(ctx, riskBudget)
 	defer cancel()
 	resp, err := s.risk.Client.Assess(callCtx, &riskpb.AssessRequest{
-		UserId: userID, WalletId: walletID, Operation: op, AmountCents: amountCents, IdempotencyKey: idemKey,
+		UserId: userID, WalletId: walletID, Operation: op, AmountCents: amountCents, IdempotencyKey: idemKey, Currency: currency,
 	})
 	if err != nil {
 		if amountCents <= s.risk.FailOpenMaxCents {

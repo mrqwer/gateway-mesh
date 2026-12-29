@@ -328,9 +328,12 @@ psp-sim: destination `tok_payout_fail` fails with `destination_closed`.
 
 ## Risk (fraud checks)
 
-Every withdraw and transfer (including invoice payments, which withdraw from
-the wallet) is checked by risk-service before any money moves. Limits are
-per user across all their wallets; defaults (env on risk-service):
+Every withdraw, transfer, card authorization and currency exchange (including
+invoice payments, which withdraw from the wallet) is checked by risk-service
+before any money moves. Limits are per user across all their wallets and are in
+USD cents: other currencies are valued at the mid rate from `FX_RATES` (same as
+fx-service), so ¥150000 counts as ~$955, and a currency without a rate is
+declined (`unknown_currency`). Defaults (env on risk-service):
 `RISK_MAX_SINGLE_CENTS=1000000` ($10k per operation),
 `RISK_MAX_OPS_PER_MINUTE=30`, `RISK_MAX_DAILY_CENTS=5000000` ($50k/day).
 
@@ -349,7 +352,8 @@ Auth required. The caller's declined operations, newest first.
     "reason": "amount_limit", "created_at": "2026-12-15T11:53:02Z" }
 ] }
 ```
-Reasons: `amount_limit`, `velocity`, `daily_limit`, `blocked`.
+`amount_cents` is in USD cents. Reasons: `amount_limit`, `velocity`,
+`daily_limit`, `blocked`, `unknown_currency`.
 
 ## Admin
 

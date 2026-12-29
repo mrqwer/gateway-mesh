@@ -28,7 +28,7 @@ func NewRiskHandler(svc *service.RiskService, repo *repository.RiskRepository, l
 func (h *RiskHandler) Assess(ctx context.Context, req *riskpb.AssessRequest) (*riskpb.AssessResponse, error) {
 	res, err := h.svc.Assess(ctx, service.Assessment{
 		UserID: req.GetUserId(), WalletID: req.GetWalletId(), Operation: req.GetOperation(),
-		AmountCents: req.GetAmountCents(), IdempotencyKey: req.GetIdempotencyKey(),
+		AmountCents: req.GetAmountCents(), IdempotencyKey: req.GetIdempotencyKey(), Currency: req.GetCurrency(),
 	})
 	if err != nil {
 		return nil, h.mapError(err)

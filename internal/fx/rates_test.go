@@ -27,6 +27,13 @@ func TestConvert(t *testing.T) {
 			t.Errorf("%s->%s %d = %d @ %s, %v; want %d @ %s", c.from, c.to, c.out, in, rate.FloatString(6), err, c.in, c.rate)
 		}
 	}
+	// 10000 minor units each: $100.00, ¥10000 = $63.69..., 10.000 KWD =
+	// $32.57..., €100.00 = $108.69...; rounded up.
+	for cur, want := range map[string]int64{"USD": 10_000, "JPY": 6_370, "KWD": 3_258, "EUR": 10_870} {
+		if got, err := r.ToUSDCents(cur, 10_000); err != nil || got != want {
+			t.Errorf("ToUSDCents(%s) = %d, %v; want %d", cur, got, err, want)
+		}
+	}
 	if _, _, err := r.Convert("USD", "XXX", 100); err == nil {
 		t.Error("unsupported currency accepted")
 	}

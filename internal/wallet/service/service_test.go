@@ -62,7 +62,7 @@ func TestCheckRisk_DecisionAndFailPolicy(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := &WalletService{risk: RiskPolicy{Client: tc.risk, FailOpenMaxCents: 10_000}, logger: zap.NewNop()}
-			err := svc.checkRisk(context.Background(), "u1", "w1", "withdraw", tc.amount, "k1")
+			err := svc.checkRisk(context.Background(), "u1", "w1", "USD", "withdraw", tc.amount, "k1")
 			if !errors.Is(err, tc.want) || (tc.want == nil && err != nil) {
 				t.Fatalf("checkRisk() = %v, want %v", err, tc.want)
 			}

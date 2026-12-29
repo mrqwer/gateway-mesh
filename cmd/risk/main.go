@@ -37,7 +37,10 @@ func main() {
 	defer func() { _ = publisher.Close() }()
 	svc.RunInBackground(outbox.NewRelay(svc.DB, publisher, svc.Logger, svc.Metrics.Registerer()).Run)
 
-	limits := service.LimitsFromEnv()
+	limits, err := service.LimitsFromEnv()
+	if err != nil {
+		log.Fatalf("risk limits: %v", err)
+	}
 	svc.Logger.Info("risk limits", zap.Int64("max_single_cents", limits.MaxSingleCents),
 		zap.Int64("max_ops_per_minute", limits.MaxOpsPerMinute), zap.Int64("max_daily_cents", limits.MaxDailyCents))
 

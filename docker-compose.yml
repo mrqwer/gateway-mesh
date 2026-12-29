@@ -314,6 +314,7 @@ services:
       - RISK_MAX_SINGLE_CENTS=${RISK_MAX_SINGLE_CENTS:-1000000}
       - RISK_MAX_OPS_PER_MINUTE=${RISK_MAX_OPS_PER_MINUTE:-30}
       - RISK_MAX_DAILY_CENTS=${RISK_MAX_DAILY_CENTS:-5000000}
+      - FX_RATES=${FX_RATES:-EUR=0.92,GBP=0.79,KZT=470,RUB=92,JPY=157,KWD=0.307}
     depends_on:
       <<: *db-kafka-deps
       redis: {condition: service_healthy}

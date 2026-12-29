@@ -25,13 +25,16 @@ type AssessRequest struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	UserId      string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	WalletId    string                 `protobuf:"bytes,2,opt,name=wallet_id,json=walletId,proto3" json:"wallet_id,omitempty"`
-	Operation   string                 `protobuf:"bytes,3,opt,name=operation,proto3" json:"operation,omitempty"` // withdraw | transfer
-	AmountCents int64                  `protobuf:"varint,4,opt,name=amount_cents,json=amountCents,proto3" json:"amount_cents,omitempty"`
+	Operation   string                 `protobuf:"bytes,3,opt,name=operation,proto3" json:"operation,omitempty"`                         // withdraw | transfer | card | exchange
+	AmountCents int64                  `protobuf:"varint,4,opt,name=amount_cents,json=amountCents,proto3" json:"amount_cents,omitempty"` // minor units of currency
 	// Same key as the money movement: a retried operation gets the original
 	// decision back and is not counted against the limits twice.
 	IdempotencyKey string `protobuf:"bytes,5,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// ISO 4217 code of amount_cents; limits are in USD cents, so the amount
+	// is converted first. Empty = USD (callers older than this field).
+	Currency      string `protobuf:"bytes,6,opt,name=currency,proto3" json:"currency,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AssessRequest) Reset() {
@@ -95,6 +98,13 @@ func (x *AssessRequest) GetAmountCents() int64 {
 func (x *AssessRequest) GetIdempotencyKey() string {
 	if x != nil {
 		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *AssessRequest) GetCurrency() string {
+	if x != nil {
+		return x.Currency
 	}
 	return ""
 }
@@ -519,13 +529,14 @@ var File_risk_risk_proto protoreflect.FileDescriptor
 
 const file_risk_risk_proto_rawDesc = "" +
 	"\n" +
-	"\x0frisk/risk.proto\x12\x04risk\"\xaf\x01\n" +
+	"\x0frisk/risk.proto\x12\x04risk\"\xcb\x01\n" +
 	"\rAssessRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1b\n" +
 	"\twallet_id\x18\x02 \x01(\tR\bwalletId\x12\x1c\n" +
 	"\toperation\x18\x03 \x01(\tR\toperation\x12!\n" +
 	"\famount_cents\x18\x04 \x01(\x03R\vamountCents\x12'\n" +
-	"\x0fidempotency_key\x18\x05 \x01(\tR\x0eidempotencyKey\"c\n" +
+	"\x0fidempotency_key\x18\x05 \x01(\tR\x0eidempotencyKey\x12\x1a\n" +
+	"\bcurrency\x18\x06 \x01(\tR\bcurrency\"c\n" +
 	"\x0eAssessResponse\x12\x18\n" +
 	"\aallowed\x18\x01 \x01(\bR\aallowed\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x1f\n" +

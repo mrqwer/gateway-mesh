@@ -15,6 +15,9 @@ type Rates struct {
 	SpreadBPS int64 // our margin, taken from the amount the user receives
 }
 
+// DefaultRates is FX_RATES when unset (fx-service and risk-service).
+const DefaultRates = "EUR=0.92,GBP=0.79,KZT=470,RUB=92,JPY=157,KWD=0.307"
+
 // ParseRates reads "EUR=0.92,KZT=470"; USD=1 is implied.
 func ParseRates(spec string, spreadBPS int64) (Rates, error) {
 	r := Rates{PerUSD: map[string]*big.Rat{"USD": big.NewRat(1, 1)}, SpreadBPS: spreadBPS}
@@ -75,3 +78,22 @@ func (r Rates) Convert(from, to string, amountOut int64) (amountIn int64, rate *
 }
 
 func pow10(n int64) *big.Int { return new(big.Int).Exp(big.NewInt(10), big.NewInt(n), nil) }
+
+// ToUSDCents values an amount (minor units of cur) in USD cents at the mid
+// rate, rounded up: limits compare against it, so round towards refusing.
+func (r Rates) ToUSDCents(cur string, amount int64) (int64, error) {
+	p, ok := r.PerUSD[cur]
+	if !ok {
+		return 0, errUnsupported
+	}
+	v := new(big.Rat).SetFrac(new(big.Int).Mul(big.NewInt(amount), big.NewInt(100)), pow10(MinorDigits(cur)))
+	v.Quo(v, p)
+	q, m := new(big.Int).QuoRem(v.Num(), v.Denom(), new(big.Int))
+	if m.Sign() > 0 {
+		q.Add(q, big.NewInt(1))
+	}
+	if !q.IsInt64() {
+		return 0, errors.New("amount too large")
+	}
+	return q.Int64(), nil
+}
