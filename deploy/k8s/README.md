@@ -87,7 +87,7 @@ partition count, raise these HPAs' `maxReplicas` to match.
 | Reporting reads | recon reads `postgres-ha-ro` (standbys only) | Reconciliation scans everything and must not load the primary. It waits for the standby to replay the owners' WAL position before reading the ledger (`internal/recon`), so replica lag cannot fake a discrepancy |
 | Event consumers | KEDA `ScaledObject`s on consumer-group lag (notification, analytics up to 48 = partitions; audit up to 4) instead of CPU HPAs | A consumer stuck behind a slow database has low CPU and a growing backlog: lag is the signal. Audit appends to one hash chain, so it scales by batching, not pods |
 | Money-path services | HPA min 3 (one per zone), gateway/wallet up to 40; every Deployment spread by zone then node; PriorityClass `money-path` above `async-workers` | A zone outage leaves capacity; under node pressure analytics is evicted before wallet |
-| Network | Default-deny ingress, then one NetworkPolicy per workload listing exactly its callers (from the `dial()` calls in `cmd/*/main.go`); public traffic only via the ingress controller to gateway, PSP webhooks and card network | PCI-DSS style segmentation: a compromised analytics pod cannot open a connection to wallet or Postgres |
+| Network | Default-deny ingress, then one NetworkPolicy per workload listing exactly its callers (from the `dial()` calls in `cmd/*/main.go`); public traffic only via the ingress controller to gateway, PSP webhooks and card network. Default-deny egress: only DNS, the namespace, payments to public HTTPS (the PSP) and Postgres to object storage and the API server | PCI-DSS style segmentation: a compromised analytics pod cannot open a connection to wallet or Postgres, nor send data out of the cluster |
 
 The cluster needs: the CloudNativePG operator (`cnpg-system`), KEDA (`keda`),
 ingress-nginx (`ingress-nginx`), and a CNI that enforces NetworkPolicy
@@ -113,8 +113,9 @@ Every line below has a reason, not an oversight — cross-reference
 - **Base and dev run single-instance Postgres and Kafka** — prod replaces
   both (above). One Postgres primary still takes every wallet write: the
   next ceiling is sharding wallet_db (`docs/ARCHITECTURE.md`).
-- **NetworkPolicies cover ingress only** (prod). Egress is open: the next
-  layer pins payments to the PSP's addresses and cards to the network's.
+- **Egress to the PSP is "any public address on 443"** (prod). Plain
+  NetworkPolicy cannot name a host; pin the PSP's published CIDRs or use an
+  FQDN-aware egress gateway (Cilium `toFQDNs`, Istio egress gateway).
 - **Ingress has no TLS wired up** — see `base/ingress.yaml`'s comment; a real
   deployment adds cert-manager + a `ClusterIssuer` and a `tls:` block.
 - **Grafana's admin credential reuses the JWT secret** (`base/grafana.yaml`)

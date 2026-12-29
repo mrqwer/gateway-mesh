@@ -2,8 +2,8 @@
 # Default deny for every pod in the namespace, then one policy per
 # workload naming exactly who calls it (the dial() calls in cmd/*/main.go).
 # Needs a CNI that enforces NetworkPolicy (Calico, Cilium, ...).
-# ponytail: ingress only. Restricting egress (payments -> the PSP's
-# addresses only, cards -> the network only) is the next layer.
+# Egress is denied too (end of file): inside the namespace the ingress
+# rules decide, and only the pods that must leave the cluster can.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -289,3 +289,75 @@ spec:
               - {key: app.kubernetes.io/name, operator: In, values: [pgbouncer, recon-service, analytics-service, audit-service, billing-service, cards-service, fx-service, notification-service, payments-service, risk-service, user-service, wallet-service]}
         - podSelector: {matchLabels: {cnpg.io/cluster: postgres-ha}}
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cnpg-system}}
+---
+# ---- Egress -------------------------------------------------------------
+# A compromised pod cannot ship card data or keys to the internet: nothing
+# leaves the namespace except DNS and the few listed destinations.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: gateway-mesh
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+---
+# Inside the namespace any pod may dial any pod: the ingress policies
+# above already decide who is accepted. Plus cluster DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-namespace-and-dns
+  namespace: gateway-mesh
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector: {}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+# The PSP (top-ups, payouts) is outside the cluster: HTTPS only, and
+# public addresses only, so a bug or SSRF cannot reach cloud metadata or
+# other private networks. Pin the PSP's published ranges here (or use an
+# egress gateway with an FQDN allowlist, e.g. Cilium toFQDNs) in a real
+# deployment.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-psp
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: payments-service}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+      ports:
+        - {protocol: TCP, port: 443}
+---
+# Postgres instances: base backups and WAL to object storage (HTTPS), and
+# the Kubernetes API (CNPG's instance manager watches its Cluster).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-postgres-backups
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {cnpg.io/cluster: postgres-ha}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [169.254.0.0/16]
+      ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 6443}
