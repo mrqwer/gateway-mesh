@@ -206,6 +206,12 @@ for _ in $(seq 1 20); do
   [ "$(echo "$AUDIT" | jcount "['events']")" -ge 4 ] && break; sleep 0.5
 done
 if [ "$(echo "$AUDIT" | jcount "['events']")" -ge 4 ]; then pass "wallet's events land in the audit log"; else fail "wallet's events land in the audit log"; fi
+for _ in $(seq 1 20); do
+  OPS=$(curl -s "$BASE_URL/api/v1/admin/audit/events?aggregate_id=$USER_ID&limit=50" -H "X-Admin-Token: $ADMIN_TOKEN")
+  echo "$OPS" | grep -q 'unblock_user' && break; sleep 0.5
+done
+if echo "$OPS" | grep -q 'block_user' && echo "$OPS" | grep -q 'unblock_user' && echo "$OPS" | grep -q '"operator":"admin"'; then
+  pass "admin block/unblock audited with the operator's name"; else fail "admin block/unblock audited with the operator's name"; fi
 VERIFY=$(curl -s "$BASE_URL/api/v1/admin/audit/verify" -H "X-Admin-Token: $ADMIN_TOKEN")
 assert_eq "audit chain verifies" "True" "$(echo "$VERIFY" | jget "['ok']")"
 assert_eq "audit verify needs admin token" "403" "$(curl -s -o /dev/null -w "%{http_code}" "$BASE_URL/api/v1/admin/audit/verify")"

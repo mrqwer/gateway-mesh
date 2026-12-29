@@ -211,6 +211,7 @@ services:
       - GIN_MODE=release
       # dev-only default; /api/v1/admin is disabled when this is empty
       - ADMIN_API_TOKEN=${ADMIN_API_TOKEN:-dev-admin-token}
+      - ADMIN_API_TOKENS=${ADMIN_API_TOKENS:-}
       - RATE_LIMIT_RPS=${RATE_LIMIT_RPS:-100}
       - RATE_LIMIT_BURST=${RATE_LIMIT_BURST:-50}
     deploy: {replicas: "${GATEWAY_REPLICAS:-2}"}

@@ -27,6 +27,7 @@ const (
 	TypePayoutFailed         = "payout.failed"
 	TypeCardAuthApproved     = "card.authorization_approved"
 	TypeCardAuthDeclined     = "card.authorization_declined"
+	TypeAdminAction          = "admin.action"
 )
 
 // Envelope is the on-the-wire JSON shape for every event on the bus.
@@ -87,6 +88,15 @@ type InvoicePaymentFailedPayload struct {
 	InvoiceID string `json:"invoice_id"`
 	UserID    string `json:"user_id"`
 	Reason    string `json:"reason"`
+}
+
+// AdminActionPayload records an operator's action (block, unblock), so
+// "who did this" lands in the hash-chained audit log.
+type AdminActionPayload struct {
+	Operator string `json:"operator"`
+	Action   string `json:"action"`
+	UserID   string `json:"user_id"`
+	Reason   string `json:"reason,omitempty"`
 }
 
 type RiskDeniedPayload struct {

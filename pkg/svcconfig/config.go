@@ -60,7 +60,10 @@ type Config struct {
 	JWTRefreshTTL  time.Duration
 	AllowedOrigins []string
 	TrustedProxies []string // CIDRs/IPs allowed to set X-Forwarded-For; empty = trust nobody
-	AdminToken     string   // X-Admin-Token for /api/v1/admin; empty disables admin routes
+	// AdminTokens maps an X-Admin-Token to the operator it identifies
+	// (ADMIN_API_TOKENS="alice=tok1,bob=tok2"; ADMIN_API_TOKEN alone is
+	// operator "admin"). Empty disables the admin routes.
+	AdminTokens map[string]string
 	RateLimitRPS   int
 	RateLimitBurst int
 
@@ -103,7 +106,7 @@ func Load(serviceName string) *Config {
 		JWTRefreshTTL:  getDuration("JWT_REFRESH_TTL_HOURS", 168*time.Hour, time.Hour),
 		AllowedOrigins: splitCSV(getString("ALLOWED_ORIGINS", "*")),
 		TrustedProxies: trustedProxies(),
-		AdminToken:     getString("ADMIN_API_TOKEN", ""),
+		AdminTokens:    adminTokens(),
 		RateLimitRPS:   getInt("RATE_LIMIT_RPS", 100),
 		RateLimitBurst: getInt("RATE_LIMIT_BURST", 50),
 
@@ -218,4 +221,17 @@ func defaultDatabaseURL(serviceName string) string {
 // so every caller agrees on naming instead of hand-typing string literals.
 func ConsulServiceName(domain string) string {
 	return fmt.Sprintf("%s-service", domain)
+}
+
+func adminTokens() map[string]string {
+	m := map[string]string{}
+	for _, pair := range splitCSV(getString("ADMIN_API_TOKENS", "")) {
+		if name, token, ok := strings.Cut(pair, "="); ok && name != "" && token != "" {
+			m[token] = name
+		}
+	}
+	if t := getString("ADMIN_API_TOKEN", ""); t != "" {
+		m[t] = "admin"
+	}
+	return m
 }

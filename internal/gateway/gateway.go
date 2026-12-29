@@ -148,7 +148,7 @@ func setupRouter(clients *handlers.ServiceClients, logger *zap.Logger, metrics *
 		}
 
 		admin := api.Group("/admin")
-		admin.Use(byIP, handlers.AdminToken(cfg.AdminToken))
+		admin.Use(byIP, handlers.AdminToken(cfg.AdminTokens))
 		{
 			admin.POST("/risk/blocks", handlers.BlockUser(clients))
 			admin.DELETE("/risk/blocks/:user_id", handlers.UnblockUser(clients))

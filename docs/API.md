@@ -369,8 +369,12 @@ Auth required. The caller's declined operations, newest first.
 
 ## Admin
 
-Requires `X-Admin-Token: <ADMIN_API_TOKEN>` (gateway env / k8s secret). With
-no token configured the admin routes answer `403` to everyone.
+Requires `X-Admin-Token`. Each operator has their own token
+(`ADMIN_API_TOKENS="alice=<token>,bob=<token>"`; a lone `ADMIN_API_TOKEN` is operator
+`admin`). Block and unblock commit together with an `admin.action` event carrying the
+operator's name, so the hash-chained audit log records who did what
+(`GET /api/v1/admin/audit/events?aggregate_id=<user_id>`). With no token configured
+the admin routes answer `403` to everyone.
 
 ### `POST /api/v1/admin/risk/blocks`
 ```json

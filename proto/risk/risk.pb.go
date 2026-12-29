@@ -361,6 +361,7 @@ type BlockUserRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	Operator      string                 `protobuf:"bytes,3,opt,name=operator,proto3" json:"operator,omitempty"` // who acted, recorded in the audit log
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -409,6 +410,13 @@ func (x *BlockUserRequest) GetReason() string {
 	return ""
 }
 
+func (x *BlockUserRequest) GetOperator() string {
+	if x != nil {
+		return x.Operator
+	}
+	return ""
+}
+
 type BlockUserResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -448,6 +456,7 @@ func (*BlockUserResponse) Descriptor() ([]byte, []int) {
 type UnblockUserRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	Operator      string                 `protobuf:"bytes,2,opt,name=operator,proto3" json:"operator,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -485,6 +494,13 @@ func (*UnblockUserRequest) Descriptor() ([]byte, []int) {
 func (x *UnblockUserRequest) GetUserId() string {
 	if x != nil {
 		return x.UserId
+	}
+	return ""
+}
+
+func (x *UnblockUserRequest) GetOperator() string {
+	if x != nil {
+		return x.Operator
 	}
 	return ""
 }
@@ -555,13 +571,15 @@ const file_risk_risk_proto_rawDesc = "" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x05R\x05limit\"E\n" +
 	"\x15ListDecisionsResponse\x12,\n" +
-	"\tdecisions\x18\x01 \x03(\v2\x0e.risk.DecisionR\tdecisions\"C\n" +
+	"\tdecisions\x18\x01 \x03(\v2\x0e.risk.DecisionR\tdecisions\"_\n" +
 	"\x10BlockUserRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"\x13\n" +
-	"\x11BlockUserResponse\"-\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x1a\n" +
+	"\boperator\x18\x03 \x01(\tR\boperator\"\x13\n" +
+	"\x11BlockUserResponse\"I\n" +
 	"\x12UnblockUserRequest\x12\x17\n" +
-	"\auser_id\x18\x01 \x01(\tR\x06userId\"\x15\n" +
+	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1a\n" +
+	"\boperator\x18\x02 \x01(\tR\boperator\"\x15\n" +
 	"\x13UnblockUserResponse2\x8e\x02\n" +
 	"\vRiskService\x123\n" +
 	"\x06Assess\x12\x13.risk.AssessRequest\x1a\x14.risk.AssessResponse\x12H\n" +

@@ -49,21 +49,27 @@ func (r *RiskRepository) BlockReason(ctx context.Context, userID string) (string
 	return reason, nil
 }
 
-func (r *RiskRepository) Block(ctx context.Context, userID, reason string) error {
-	_, err := r.pool.Exec(ctx,
+// Block and Unblock commit the change together with an admin.action
+// event naming the operator: the audit log learns who did it, or the
+// change does not happen.
+func (r *RiskRepository) Block(ctx context.Context, userID, reason, operator string) error {
+	return r.adminAction(ctx, events.AdminActionPayload{Operator: operator, Action: "block_user", UserID: userID, Reason: reason},
 		`INSERT INTO blocked_users (user_id, reason) VALUES ($1, $2)
 		 ON CONFLICT (user_id) DO UPDATE SET reason = EXCLUDED.reason`, userID, reason)
-	if err != nil {
-		return fmt.Errorf("block user: %w", err)
-	}
-	return nil
 }
 
-func (r *RiskRepository) Unblock(ctx context.Context, userID string) error {
-	if _, err := r.pool.Exec(ctx, `DELETE FROM blocked_users WHERE user_id = $1`, userID); err != nil {
-		return fmt.Errorf("unblock user: %w", err)
-	}
-	return nil
+func (r *RiskRepository) Unblock(ctx context.Context, userID, operator string) error {
+	return r.adminAction(ctx, events.AdminActionPayload{Operator: operator, Action: "unblock_user", UserID: userID},
+		`DELETE FROM blocked_users WHERE user_id = $1`, userID)
+}
+
+func (r *RiskRepository) adminAction(ctx context.Context, p events.AdminActionPayload, sql string, args ...any) error {
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, sql, args...); err != nil {
+			return fmt.Errorf("%s: %w", p.Action, err)
+		}
+		return outbox.Enqueue(ctx, tx, eventSource, events.TypeAdminAction, p.UserID, p)
+	})
 }
 
 // RecordDenial stores the denial and queues its event in one transaction.

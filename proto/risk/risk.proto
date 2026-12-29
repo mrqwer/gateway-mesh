@@ -54,12 +54,14 @@ message ListDecisionsResponse {
 message BlockUserRequest {
   string user_id = 1;
   string reason = 2;
+  string operator = 3; // who acted, recorded in the audit log
 }
 
 message BlockUserResponse {}
 
 message UnblockUserRequest {
   string user_id = 1;
+  string operator = 2;
 }
 
 message UnblockUserResponse {}

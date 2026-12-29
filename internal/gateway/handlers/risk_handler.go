@@ -35,19 +35,25 @@ func ListMyRiskDecisions(clients *ServiceClients) gin.HandlerFunc {
 	}
 }
 
-// AdminToken guards the /admin routes with a static operator token
-// (X-Admin-Token). An empty configured token disables the routes entirely
-// rather than leaving them open.
-// ponytail: one shared token, no per-operator identity or audit of who
-// acted. Replace with SSO-backed operator auth (roles in the JWT) once more
-// than one person operates this.
-func AdminToken(token string) gin.HandlerFunc {
+// AdminToken guards the /admin routes: each operator has their own token
+// (X-Admin-Token), so every admin action carries a name; block/unblock
+// write it into the audit log. No tokens configured = routes closed.
+// ponytail: static tokens. Move to SSO-backed operator auth (roles in an
+// OIDC token, MFA) when operators are more than a handful of people.
+func AdminToken(tokens map[string]string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		got := c.GetHeader("X-Admin-Token")
-		if token == "" || subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+		got := []byte(c.GetHeader("X-Admin-Token"))
+		operator := ""
+		for token, name := range tokens { // compare with all: no early exit to time
+			if subtle.ConstantTimeCompare(got, []byte(token)) == 1 {
+				operator = name
+			}
+		}
+		if operator == "" {
 			apperr.Write(c, apperr.Forbidden("admin access required"))
 			return
 		}
+		c.Set("operator", operator)
 		c.Next()
 	}
 }
@@ -64,7 +70,7 @@ func BlockUser(clients *ServiceClients) gin.HandlerFunc {
 		}
 		ctx, cancel := withTimeout(c)
 		defer cancel()
-		if _, err := clients.Risk.BlockUser(ctx, &risk.BlockUserRequest{UserId: body.UserID, Reason: body.Reason}); err != nil {
+		if _, err := clients.Risk.BlockUser(ctx, &risk.BlockUserRequest{UserId: body.UserID, Reason: body.Reason, Operator: c.GetString("operator")}); err != nil {
 			apperr.Write(c, err)
 			return
 		}
@@ -76,7 +82,7 @@ func UnblockUser(clients *ServiceClients) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx, cancel := withTimeout(c)
 		defer cancel()
-		if _, err := clients.Risk.UnblockUser(ctx, &risk.UnblockUserRequest{UserId: c.Param("user_id")}); err != nil {
+		if _, err := clients.Risk.UnblockUser(ctx, &risk.UnblockUserRequest{UserId: c.Param("user_id"), Operator: c.GetString("operator")}); err != nil {
 			apperr.Write(c, err)
 			return
 		}

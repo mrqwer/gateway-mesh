@@ -59,24 +59,24 @@ func (h *RiskHandler) ListDecisions(ctx context.Context, req *riskpb.ListDecisio
 }
 
 func (h *RiskHandler) BlockUser(ctx context.Context, req *riskpb.BlockUserRequest) (*riskpb.BlockUserResponse, error) {
-	if req.GetUserId() == "" || req.GetReason() == "" {
-		return nil, status.Error(codes.InvalidArgument, "user_id and reason are required")
+	if req.GetUserId() == "" || req.GetReason() == "" || req.GetOperator() == "" {
+		return nil, status.Error(codes.InvalidArgument, "user_id, reason and operator are required")
 	}
-	if err := h.repo.Block(ctx, req.GetUserId(), req.GetReason()); err != nil {
+	if err := h.repo.Block(ctx, req.GetUserId(), req.GetReason(), req.GetOperator()); err != nil {
 		return nil, h.mapError(err)
 	}
-	h.logger.Warn("user blocked", zap.String("user_id", req.GetUserId()), zap.String("reason", req.GetReason()))
+	h.logger.Warn("user blocked", zap.String("user_id", req.GetUserId()), zap.String("reason", req.GetReason()), zap.String("operator", req.GetOperator()))
 	return &riskpb.BlockUserResponse{}, nil
 }
 
 func (h *RiskHandler) UnblockUser(ctx context.Context, req *riskpb.UnblockUserRequest) (*riskpb.UnblockUserResponse, error) {
-	if req.GetUserId() == "" {
-		return nil, status.Error(codes.InvalidArgument, "user_id is required")
+	if req.GetUserId() == "" || req.GetOperator() == "" {
+		return nil, status.Error(codes.InvalidArgument, "user_id and operator are required")
 	}
-	if err := h.repo.Unblock(ctx, req.GetUserId()); err != nil {
+	if err := h.repo.Unblock(ctx, req.GetUserId(), req.GetOperator()); err != nil {
 		return nil, h.mapError(err)
 	}
-	h.logger.Warn("user unblocked", zap.String("user_id", req.GetUserId()))
+	h.logger.Warn("user unblocked", zap.String("user_id", req.GetUserId()), zap.String("operator", req.GetOperator()))
 	return &riskpb.UnblockUserResponse{}, nil
 }
 
