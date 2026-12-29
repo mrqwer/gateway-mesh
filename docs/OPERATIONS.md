@@ -347,13 +347,13 @@ sum, and ledger rows written during the run == events processed by analytics
 
 ## 6. Scaling checklist (practical, not exhaustive)
 
-- [ ] Move Postgres/Kafka/Redis/Consul off single-instance docker-compose containers
-      onto managed or properly-clustered equivalents before any real traffic.
+- [ ] Move Redis and Consul off single instances (prod overlay already runs
+      Postgres on CloudNativePG, wallets on 4 shard clusters, Kafka on 3 brokers).
 - [ ] Point `deploy/k8s` HPAs' target CPU utilization and min/max replicas at
       numbers backed by an actual load test against the target environment, not the
       defaults checked in here.
-- [ ] Increase `domain-events`' partition count before scaling notification/analytics
-      consumer replicas past the current partition count (3) — extra consumers in a
-      group beyond the partition count sit idle.
+- [x] `domain-events` partitions sized for the consumer ceiling: 48 in the prod
+      overlay (`kafka-init-patch.yaml`), matching KEDA's `maxReplicaCount`; dev
+      keeps 3. Extra consumers in a group beyond the partition count sit idle.
 - [ ] Wire `deploy/observability/alert_rules.yml` into a real Alertmanager +
       on-call rotation before this is anyone's actual production system.
