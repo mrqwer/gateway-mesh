@@ -1,0 +1,231 @@
+# Wallet shards 1-3 (shard 0 is wallet_db on postgres-ha): each its own
+# CloudNativePG cluster, so each has its own primary and WAL, which is
+# the point of sharding (docs/ARCHITECTURE.md §5a). Same guarantees as
+# postgres-ha: sync replica, zone anti-affinity, WAL archiving. Each
+# has a CNPG Pooler (PgBouncer, transaction mode) in front for the
+# wallet pods; migrations and recon go to the cluster's own -rw / -ro.
+# Sized smaller than postgres-ha: it holds one database, not twelve.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres-wallet-1
+  namespace: gateway-mesh
+  labels: {app.kubernetes.io/part-of: wallet-shards}
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:15
+  primaryUpdateStrategy: unsupervised
+  minSyncReplicas: 1
+  maxSyncReplicas: 1
+  enableSuperuserAccess: true
+  superuserSecret: {name: postgres-superuser}
+  bootstrap:
+    initdb: {database: wallet_db_1, owner: wallet}
+  postgresql:
+    parameters:
+      max_connections: "300"
+      shared_buffers: 2GB
+      wal_compression: "on"
+  storage: {size: 200Gi}
+  walStorage: {size: 50Gi}
+  resources:
+    requests: {cpu: "2", memory: 8Gi}
+    limits: {cpu: "4", memory: 8Gi}
+  affinity:
+    topologyKey: topology.kubernetes.io/zone
+    podAntiAffinityType: required
+  priorityClassName: money-path
+  monitoring: {enablePodMonitor: true}
+  backup:
+    retentionPolicy: 30d
+    barmanObjectStore:
+      destinationPath: s3://REPLACE_ME-postgres-backups/gateway-mesh-wallet-1
+      s3Credentials:
+        accessKeyId: {name: postgres-backup-s3, key: ACCESS_KEY_ID}
+        secretAccessKey: {name: postgres-backup-s3, key: SECRET_ACCESS_KEY}
+      wal: {compression: gzip}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: postgres-wallet-1-daily
+  namespace: gateway-mesh
+spec:
+  schedule: "0 20 3 * * *" # staggered after postgres-ha's 03:00
+  cluster: {name: postgres-wallet-1}
+  backupOwnerReference: self
+  target: prefer-standby
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: postgres-wallet-1-pooler
+  namespace: gateway-mesh
+spec:
+  cluster: {name: postgres-wallet-1}
+  instances: 3
+  type: rw
+  pgbouncer:
+    poolMode: transaction
+    parameters: {max_client_conn: "2000", default_pool_size: "40"}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: wallet-shard-pooler}
+    spec:
+      priorityClassName: money-path
+      containers: []
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector: {matchLabels: {cnpg.io/poolerName: postgres-wallet-1-pooler}}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres-wallet-2
+  namespace: gateway-mesh
+  labels: {app.kubernetes.io/part-of: wallet-shards}
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:15
+  primaryUpdateStrategy: unsupervised
+  minSyncReplicas: 1
+  maxSyncReplicas: 1
+  enableSuperuserAccess: true
+  superuserSecret: {name: postgres-superuser}
+  bootstrap:
+    initdb: {database: wallet_db_2, owner: wallet}
+  postgresql:
+    parameters:
+      max_connections: "300"
+      shared_buffers: 2GB
+      wal_compression: "on"
+  storage: {size: 200Gi}
+  walStorage: {size: 50Gi}
+  resources:
+    requests: {cpu: "2", memory: 8Gi}
+    limits: {cpu: "4", memory: 8Gi}
+  affinity:
+    topologyKey: topology.kubernetes.io/zone
+    podAntiAffinityType: required
+  priorityClassName: money-path
+  monitoring: {enablePodMonitor: true}
+  backup:
+    retentionPolicy: 30d
+    barmanObjectStore:
+      destinationPath: s3://REPLACE_ME-postgres-backups/gateway-mesh-wallet-2
+      s3Credentials:
+        accessKeyId: {name: postgres-backup-s3, key: ACCESS_KEY_ID}
+        secretAccessKey: {name: postgres-backup-s3, key: SECRET_ACCESS_KEY}
+      wal: {compression: gzip}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: postgres-wallet-2-daily
+  namespace: gateway-mesh
+spec:
+  schedule: "0 30 3 * * *" # staggered after postgres-ha's 03:00
+  cluster: {name: postgres-wallet-2}
+  backupOwnerReference: self
+  target: prefer-standby
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: postgres-wallet-2-pooler
+  namespace: gateway-mesh
+spec:
+  cluster: {name: postgres-wallet-2}
+  instances: 3
+  type: rw
+  pgbouncer:
+    poolMode: transaction
+    parameters: {max_client_conn: "2000", default_pool_size: "40"}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: wallet-shard-pooler}
+    spec:
+      priorityClassName: money-path
+      containers: []
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector: {matchLabels: {cnpg.io/poolerName: postgres-wallet-2-pooler}}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres-wallet-3
+  namespace: gateway-mesh
+  labels: {app.kubernetes.io/part-of: wallet-shards}
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:15
+  primaryUpdateStrategy: unsupervised
+  minSyncReplicas: 1
+  maxSyncReplicas: 1
+  enableSuperuserAccess: true
+  superuserSecret: {name: postgres-superuser}
+  bootstrap:
+    initdb: {database: wallet_db_3, owner: wallet}
+  postgresql:
+    parameters:
+      max_connections: "300"
+      shared_buffers: 2GB
+      wal_compression: "on"
+  storage: {size: 200Gi}
+  walStorage: {size: 50Gi}
+  resources:
+    requests: {cpu: "2", memory: 8Gi}
+    limits: {cpu: "4", memory: 8Gi}
+  affinity:
+    topologyKey: topology.kubernetes.io/zone
+    podAntiAffinityType: required
+  priorityClassName: money-path
+  monitoring: {enablePodMonitor: true}
+  backup:
+    retentionPolicy: 30d
+    barmanObjectStore:
+      destinationPath: s3://REPLACE_ME-postgres-backups/gateway-mesh-wallet-3
+      s3Credentials:
+        accessKeyId: {name: postgres-backup-s3, key: ACCESS_KEY_ID}
+        secretAccessKey: {name: postgres-backup-s3, key: SECRET_ACCESS_KEY}
+      wal: {compression: gzip}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: postgres-wallet-3-daily
+  namespace: gateway-mesh
+spec:
+  schedule: "0 40 3 * * *" # staggered after postgres-ha's 03:00
+  cluster: {name: postgres-wallet-3}
+  backupOwnerReference: self
+  target: prefer-standby
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: postgres-wallet-3-pooler
+  namespace: gateway-mesh
+spec:
+  cluster: {name: postgres-wallet-3}
+  instances: 3
+  type: rw
+  pgbouncer:
+    poolMode: transaction
+    parameters: {max_client_conn: "2000", default_pool_size: "40"}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: wallet-shard-pooler}
+    spec:
+      priorityClassName: money-path
+      containers: []
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector: {matchLabels: {cnpg.io/poolerName: postgres-wallet-3-pooler}}

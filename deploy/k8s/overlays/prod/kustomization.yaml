@@ -8,6 +8,7 @@ resources:
   - priorityclass.yaml
   - kafka-pdb.yaml
   - postgres-ha.yaml
+  - postgres-wallet-shards.yaml
   - keda.yaml
   - networkpolicies.yaml
 
@@ -31,6 +32,16 @@ patches:
         value:
           requests: {cpu: 500m, memory: 256Mi}
           limits: {cpu: 2, memory: 512Mi}
+      # ---- 4 wallet shards: wallet_db on postgres-ha + postgres-wallet-1..3 ----
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: WALLET_SHARD_URLS, value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres-wallet-1-pooler:5432/wallet_db_1?sslmode=require,postgres://postgres:$(POSTGRES_PASSWORD)@postgres-wallet-2-pooler:5432/wallet_db_2?sslmode=require,postgres://postgres:$(POSTGRES_PASSWORD)@postgres-wallet-3-pooler:5432/wallet_db_3?sslmode=require"}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: WALLET_SHARD_MIGRATE_URLS, value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres-wallet-1-rw:5432/wallet_db_1?sslmode=require,postgres://postgres:$(POSTGRES_PASSWORD)@postgres-wallet-2-rw:5432/wallet_db_2?sslmode=require,postgres://postgres:$(POSTGRES_PASSWORD)@postgres-wallet-3-rw:5432/wallet_db_3?sslmode=require"}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: WALLET_SHARD_MAP, value: "0=0,1024=1,2048=2,3072=3"}
   - target: {kind: Ingress, name: gateway-mesh}
     patch: |
       - op: replace
@@ -87,8 +98,8 @@ patches:
       - op: replace
         path: /spec/minReplicas
         value: 3
-  # ponytail: wallet stops at what one Postgres primary absorbs; past
-  # that, shard wallet_db (docs/ARCHITECTURE.md, scaling plan).
+  # Wallet writes spread over 4 shard primaries (above); past what 4
+  # absorb, split ranges onto more (docs/ARCHITECTURE.md §5a).
   - target: {kind: HorizontalPodAutoscaler, name: "(gateway|wallet)-service"}
     patch: |
       - op: replace
@@ -131,3 +142,6 @@ patches:
       - op: replace
         path: /spec/template/spec/containers/0/env/4/value
         value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres-ha-ro:5432/cards_db?sslmode=require"
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: WALLET_SHARD_URLS, value: "postgres://postgres:$(POSTGRES_PASSWORD)@postgres-wallet-1-ro:5432/wallet_db_1?sslmode=require,postgres://postgres:$(POSTGRES_PASSWORD)@postgres-wallet-2-ro:5432/wallet_db_2?sslmode=require,postgres://postgres:$(POSTGRES_PASSWORD)@postgres-wallet-3-ro:5432/wallet_db_3?sslmode=require"}

@@ -290,6 +290,41 @@ spec:
         - podSelector: {matchLabels: {cnpg.io/cluster: postgres-ha}}
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cnpg-system}}
 ---
+# Wallet shard clusters 1-3 (postgres-wallet-shards.yaml): wallet-service
+# (migrations), its poolers, recon (standbys), replication, the operator.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-wallet-shards
+  namespace: gateway-mesh
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: cnpg.io/cluster, operator: In, values: [postgres-wallet-1, postgres-wallet-2, postgres-wallet-3]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [wallet-service, recon-service, wallet-shard-pooler]}
+        - podSelector:
+            matchExpressions:
+              - {key: cnpg.io/cluster, operator: In, values: [postgres-wallet-1, postgres-wallet-2, postgres-wallet-3]}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cnpg-system}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-wallet-shard-poolers
+  namespace: gateway-mesh
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: wallet-shard-pooler}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: wallet-service}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cnpg-system}}
+---
 # ---- Egress -------------------------------------------------------------
 # A compromised pod cannot ship card data or keys to the internet: nothing
 # leaves the namespace except DNS and the few listed destinations.
@@ -351,7 +386,9 @@ metadata:
   name: allow-egress-postgres-backups
   namespace: gateway-mesh
 spec:
-  podSelector: {matchLabels: {cnpg.io/cluster: postgres-ha}}
+  podSelector:
+    matchExpressions:
+      - {key: cnpg.io/cluster, operator: In, values: [postgres-ha, postgres-wallet-1, postgres-wallet-2, postgres-wallet-3]}
   policyTypes: [Egress]
   egress:
     - to:

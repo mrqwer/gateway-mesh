@@ -84,6 +84,7 @@ partition count, raise these HPAs' `maxReplicas` to match.
 |---|---|---|
 | Kafka | 3 KRaft brokers (each also a controller), RF 3, `min.insync.replicas` 2, 48 partitions, zone-spread, PDB `maxUnavailable: 1` | With `acks=all` producers, losing one broker or zone loses no acknowledged event and stays writable. The same setup is tested locally: `make docker-up-kafka-ha && make chaos-kafka` kills a broker under 300 rps (0 of ~9,900 events lost) |
 | Postgres | CloudNativePG: 1 primary + 2 standbys across zones, synchronous replication to 1 standby, WAL on its own volume, WAL archive + daily base backup to S3 (30 days) | A COMMIT returns only once a standby has it: failover loses no confirmed payment (RPO 0), the operator promotes automatically. PITR undoes operator mistakes. `postgres` becomes an ExternalName for `postgres-ha-rw`, so apps and PgBouncer are unchanged |
+| Wallet shards | 4: `wallet_db` on `postgres-ha` plus `postgres-wallet-1..3`, each its own CNPG cluster (same HA and backups) with a CNPG `Pooler` (PgBouncer, transaction mode); `WALLET_SHARD_MAP` gives each a quarter of the logical shards; recon reads their `-ro` standbys | Wallet writes are the platform's ceiling: four primaries, four WALs. Growing means splitting a range onto a new cluster (`docs/ARCHITECTURE.md` §5a) |
 | Reporting reads | recon reads `postgres-ha-ro` (standbys only) | Reconciliation scans everything and must not load the primary. It waits for the standby to replay the owners' WAL position before reading the ledger (`internal/recon`), so replica lag cannot fake a discrepancy |
 | Event consumers | KEDA `ScaledObject`s on consumer-group lag (notification, analytics up to 48 = partitions; audit up to 4) instead of CPU HPAs | A consumer stuck behind a slow database has low CPU and a growing backlog: lag is the signal. Audit appends to one hash chain, so it scales by batching, not pods |
 | Money-path services | HPA min 3 (one per zone), gateway/wallet up to 40; every Deployment spread by zone then node; PriorityClass `money-path` above `async-workers` | A zone outage leaves capacity; under node pressure analytics is evicted before wallet |
@@ -111,8 +112,8 @@ Every line below has a reason, not an oversight — cross-reference
   Manager) or a GitOps-friendly encrypted-at-rest tool (Sealed Secrets,
   External Secrets Operator, SOPS), never a plaintext committed file.
 - **Base and dev run single-instance Postgres and Kafka** — prod replaces
-  both (above). One Postgres primary still takes every wallet write: the
-  next ceiling is sharding wallet_db (`docs/ARCHITECTURE.md`).
+  both (above) and shards wallets over four clusters. Moving a shard range
+  to a new cluster is a manual procedure (`docs/ARCHITECTURE.md` §5a).
 - **Egress to the PSP is "any public address on 443"** (prod). Plain
   NetworkPolicy cannot name a host; pin the PSP's published CIDRs or use an
   FQDN-aware egress gateway (Cilium `toFQDNs`, Istio egress gateway).
