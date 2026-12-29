@@ -22,7 +22,6 @@ const (
 	WalletService_CreateWallet_FullMethodName     = "/wallet.WalletService/CreateWallet"
 	WalletService_GetWallet_FullMethodName        = "/wallet.WalletService/GetWallet"
 	WalletService_GetWalletByUser_FullMethodName  = "/wallet.WalletService/GetWalletByUser"
-	WalletService_ListWallets_FullMethodName      = "/wallet.WalletService/ListWallets"
 	WalletService_Deposit_FullMethodName          = "/wallet.WalletService/Deposit"
 	WalletService_Withdraw_FullMethodName         = "/wallet.WalletService/Withdraw"
 	WalletService_Transfer_FullMethodName         = "/wallet.WalletService/Transfer"
@@ -43,7 +42,6 @@ type WalletServiceClient interface {
 	CreateWallet(ctx context.Context, in *CreateWalletRequest, opts ...grpc.CallOption) (*WalletResponse, error)
 	GetWallet(ctx context.Context, in *GetWalletRequest, opts ...grpc.CallOption) (*WalletResponse, error)
 	GetWalletByUser(ctx context.Context, in *GetWalletByUserRequest, opts ...grpc.CallOption) (*WalletResponse, error)
-	ListWallets(ctx context.Context, in *ListWalletsRequest, opts ...grpc.CallOption) (*ListWalletsResponse, error)
 	// Deposit, Withdraw and Transfer are idempotent: replaying the same
 	// (wallet_id, idempotency_key) pair returns the original result instead
 	// of double-applying the mutation.
@@ -96,16 +94,6 @@ func (c *walletServiceClient) GetWalletByUser(ctx context.Context, in *GetWallet
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(WalletResponse)
 	err := c.cc.Invoke(ctx, WalletService_GetWalletByUser_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *walletServiceClient) ListWallets(ctx context.Context, in *ListWalletsRequest, opts ...grpc.CallOption) (*ListWalletsResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ListWalletsResponse)
-	err := c.cc.Invoke(ctx, WalletService_ListWallets_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +190,6 @@ type WalletServiceServer interface {
 	CreateWallet(context.Context, *CreateWalletRequest) (*WalletResponse, error)
 	GetWallet(context.Context, *GetWalletRequest) (*WalletResponse, error)
 	GetWalletByUser(context.Context, *GetWalletByUserRequest) (*WalletResponse, error)
-	ListWallets(context.Context, *ListWalletsRequest) (*ListWalletsResponse, error)
 	// Deposit, Withdraw and Transfer are idempotent: replaying the same
 	// (wallet_id, idempotency_key) pair returns the original result instead
 	// of double-applying the mutation.
@@ -239,9 +226,6 @@ func (UnimplementedWalletServiceServer) GetWallet(context.Context, *GetWalletReq
 }
 func (UnimplementedWalletServiceServer) GetWalletByUser(context.Context, *GetWalletByUserRequest) (*WalletResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetWalletByUser not implemented")
-}
-func (UnimplementedWalletServiceServer) ListWallets(context.Context, *ListWalletsRequest) (*ListWalletsResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method ListWallets not implemented")
 }
 func (UnimplementedWalletServiceServer) Deposit(context.Context, *DepositRequest) (*TransactionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Deposit not implemented")
@@ -338,24 +322,6 @@ func _WalletService_GetWalletByUser_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(WalletServiceServer).GetWalletByUser(ctx, req.(*GetWalletByUserRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _WalletService_ListWallets_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ListWalletsRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(WalletServiceServer).ListWallets(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: WalletService_ListWallets_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(WalletServiceServer).ListWallets(ctx, req.(*ListWalletsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -522,10 +488,6 @@ var WalletService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetWalletByUser",
 			Handler:    _WalletService_GetWalletByUser_Handler,
-		},
-		{
-			MethodName: "ListWallets",
-			Handler:    _WalletService_ListWallets_Handler,
 		},
 		{
 			MethodName: "Deposit",

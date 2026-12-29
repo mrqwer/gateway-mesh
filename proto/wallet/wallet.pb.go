@@ -246,86 +246,6 @@ func (x *WalletResponse) GetAvailableCents() int64 {
 	return 0
 }
 
-type ListWalletsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListWalletsRequest) Reset() {
-	*x = ListWalletsRequest{}
-	mi := &file_wallet_wallet_proto_msgTypes[4]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListWalletsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListWalletsRequest) ProtoMessage() {}
-
-func (x *ListWalletsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_wallet_proto_msgTypes[4]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListWalletsRequest.ProtoReflect.Descriptor instead.
-func (*ListWalletsRequest) Descriptor() ([]byte, []int) {
-	return file_wallet_wallet_proto_rawDescGZIP(), []int{4}
-}
-
-type ListWalletsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Wallets       []*WalletResponse      `protobuf:"bytes,1,rep,name=wallets,proto3" json:"wallets,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListWalletsResponse) Reset() {
-	*x = ListWalletsResponse{}
-	mi := &file_wallet_wallet_proto_msgTypes[5]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListWalletsResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListWalletsResponse) ProtoMessage() {}
-
-func (x *ListWalletsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_wallet_proto_msgTypes[5]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListWalletsResponse.ProtoReflect.Descriptor instead.
-func (*ListWalletsResponse) Descriptor() ([]byte, []int) {
-	return file_wallet_wallet_proto_rawDescGZIP(), []int{5}
-}
-
-func (x *ListWalletsResponse) GetWallets() []*WalletResponse {
-	if x != nil {
-		return x.Wallets
-	}
-	return nil
-}
-
 type DepositRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	WalletId       string                 `protobuf:"bytes,1,opt,name=wallet_id,json=walletId,proto3" json:"wallet_id,omitempty"`
@@ -337,7 +257,7 @@ type DepositRequest struct {
 
 func (x *DepositRequest) Reset() {
 	*x = DepositRequest{}
-	mi := &file_wallet_wallet_proto_msgTypes[6]
+	mi := &file_wallet_wallet_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -349,7 +269,7 @@ func (x *DepositRequest) String() string {
 func (*DepositRequest) ProtoMessage() {}
 
 func (x *DepositRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_wallet_proto_msgTypes[6]
+	mi := &file_wallet_wallet_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -362,7 +282,7 @@ func (x *DepositRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DepositRequest.ProtoReflect.Descriptor instead.
 func (*DepositRequest) Descriptor() ([]byte, []int) {
-	return file_wallet_wallet_proto_rawDescGZIP(), []int{6}
+	return file_wallet_wallet_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *DepositRequest) GetWalletId() string {
@@ -397,7 +317,7 @@ type WithdrawRequest struct {
 
 func (x *WithdrawRequest) Reset() {
 	*x = WithdrawRequest{}
-	mi := &file_wallet_wallet_proto_msgTypes[7]
+	mi := &file_wallet_wallet_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -409,7 +329,7 @@ func (x *WithdrawRequest) String() string {
 func (*WithdrawRequest) ProtoMessage() {}
 
 func (x *WithdrawRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_wallet_proto_msgTypes[7]
+	mi := &file_wallet_wallet_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -422,7 +342,7 @@ func (x *WithdrawRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WithdrawRequest.ProtoReflect.Descriptor instead.
 func (*WithdrawRequest) Descriptor() ([]byte, []int) {
-	return file_wallet_wallet_proto_rawDescGZIP(), []int{7}
+	return file_wallet_wallet_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *WithdrawRequest) GetWalletId() string {
@@ -462,7 +382,7 @@ type ExchangeRequest struct {
 
 func (x *ExchangeRequest) Reset() {
 	*x = ExchangeRequest{}
-	mi := &file_wallet_wallet_proto_msgTypes[8]
+	mi := &file_wallet_wallet_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -474,7 +394,7 @@ func (x *ExchangeRequest) String() string {
 func (*ExchangeRequest) ProtoMessage() {}
 
 func (x *ExchangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_wallet_proto_msgTypes[8]
+	mi := &file_wallet_wallet_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -487,7 +407,7 @@ func (x *ExchangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExchangeRequest.ProtoReflect.Descriptor instead.
 func (*ExchangeRequest) Descriptor() ([]byte, []int) {
-	return file_wallet_wallet_proto_rawDescGZIP(), []int{8}
+	return file_wallet_wallet_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ExchangeRequest) GetUserId() string {
@@ -558,7 +478,7 @@ type TransferRequest struct {
 
 func (x *TransferRequest) Reset() {
 	*x = TransferRequest{}
-	mi := &file_wallet_wallet_proto_msgTypes[9]
+	mi := &file_wallet_wallet_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -570,7 +490,7 @@ func (x *TransferRequest) String() string {
 func (*TransferRequest) ProtoMessage() {}
 
 func (x *TransferRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_wallet_proto_msgTypes[9]
+	mi := &file_wallet_wallet_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -583,7 +503,7 @@ func (x *TransferRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransferRequest.ProtoReflect.Descriptor instead.
 func (*TransferRequest) Descriptor() ([]byte, []int) {
-	return file_wallet_wallet_proto_rawDescGZIP(), []int{9}
+	return file_wallet_wallet_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *TransferRequest) GetFromWalletId() string {
@@ -625,7 +545,7 @@ type TransactionResponse struct {
 
 func (x *TransactionResponse) Reset() {
 	*x = TransactionResponse{}
-	mi := &file_wallet_wallet_proto_msgTypes[10]
+	mi := &file_wallet_wallet_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -637,7 +557,7 @@ func (x *TransactionResponse) String() string {
 func (*TransactionResponse) ProtoMessage() {}
 
 func (x *TransactionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_wallet_proto_msgTypes[10]
+	mi := &file_wallet_wallet_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -650,7 +570,7 @@ func (x *TransactionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransactionResponse.ProtoReflect.Descriptor instead.
 func (*TransactionResponse) Descriptor() ([]byte, []int) {
-	return file_wallet_wallet_proto_rawDescGZIP(), []int{10}
+	return file_wallet_wallet_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *TransactionResponse) GetTransactionId() string {
@@ -683,7 +603,7 @@ type ListTransactionsRequest struct {
 
 func (x *ListTransactionsRequest) Reset() {
 	*x = ListTransactionsRequest{}
-	mi := &file_wallet_wallet_proto_msgTypes[11]
+	mi := &file_wallet_wallet_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -695,7 +615,7 @@ func (x *ListTransactionsRequest) String() string {
 func (*ListTransactionsRequest) ProtoMessage() {}
 
 func (x *ListTransactionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_wallet_proto_msgTypes[11]
+	mi := &file_wallet_wallet_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -708,7 +628,7 @@ func (x *ListTransactionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTransactionsRequest.ProtoReflect.Descriptor instead.
 func (*ListTransactionsRequest) Descriptor() ([]byte, []int) {
-	return file_wallet_wallet_proto_rawDescGZIP(), []int{11}
+	return file_wallet_wallet_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ListTransactionsRequest) GetWalletId() string {
@@ -733,7 +653,7 @@ type TransactionRecord struct {
 
 func (x *TransactionRecord) Reset() {
 	*x = TransactionRecord{}
-	mi := &file_wallet_wallet_proto_msgTypes[12]
+	mi := &file_wallet_wallet_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -745,7 +665,7 @@ func (x *TransactionRecord) String() string {
 func (*TransactionRecord) ProtoMessage() {}
 
 func (x *TransactionRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_wallet_proto_msgTypes[12]
+	mi := &file_wallet_wallet_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -758,7 +678,7 @@ func (x *TransactionRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransactionRecord.ProtoReflect.Descriptor instead.
 func (*TransactionRecord) Descriptor() ([]byte, []int) {
-	return file_wallet_wallet_proto_rawDescGZIP(), []int{12}
+	return file_wallet_wallet_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *TransactionRecord) GetId() string {
@@ -819,7 +739,7 @@ type ListTransactionsResponse struct {
 
 func (x *ListTransactionsResponse) Reset() {
 	*x = ListTransactionsResponse{}
-	mi := &file_wallet_wallet_proto_msgTypes[13]
+	mi := &file_wallet_wallet_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -831,7 +751,7 @@ func (x *ListTransactionsResponse) String() string {
 func (*ListTransactionsResponse) ProtoMessage() {}
 
 func (x *ListTransactionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_wallet_proto_msgTypes[13]
+	mi := &file_wallet_wallet_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -844,7 +764,7 @@ func (x *ListTransactionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTransactionsResponse.ProtoReflect.Descriptor instead.
 func (*ListTransactionsResponse) Descriptor() ([]byte, []int) {
-	return file_wallet_wallet_proto_rawDescGZIP(), []int{13}
+	return file_wallet_wallet_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ListTransactionsResponse) GetTransactions() []*TransactionRecord {
@@ -866,7 +786,7 @@ type CreateHoldRequest struct {
 
 func (x *CreateHoldRequest) Reset() {
 	*x = CreateHoldRequest{}
-	mi := &file_wallet_wallet_proto_msgTypes[14]
+	mi := &file_wallet_wallet_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -878,7 +798,7 @@ func (x *CreateHoldRequest) String() string {
 func (*CreateHoldRequest) ProtoMessage() {}
 
 func (x *CreateHoldRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_wallet_proto_msgTypes[14]
+	mi := &file_wallet_wallet_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -891,7 +811,7 @@ func (x *CreateHoldRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateHoldRequest.ProtoReflect.Descriptor instead.
 func (*CreateHoldRequest) Descriptor() ([]byte, []int) {
-	return file_wallet_wallet_proto_rawDescGZIP(), []int{14}
+	return file_wallet_wallet_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CreateHoldRequest) GetWalletId() string {
@@ -934,7 +854,7 @@ type HoldResponse struct {
 
 func (x *HoldResponse) Reset() {
 	*x = HoldResponse{}
-	mi := &file_wallet_wallet_proto_msgTypes[15]
+	mi := &file_wallet_wallet_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -946,7 +866,7 @@ func (x *HoldResponse) String() string {
 func (*HoldResponse) ProtoMessage() {}
 
 func (x *HoldResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_wallet_proto_msgTypes[15]
+	mi := &file_wallet_wallet_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -959,7 +879,7 @@ func (x *HoldResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HoldResponse.ProtoReflect.Descriptor instead.
 func (*HoldResponse) Descriptor() ([]byte, []int) {
-	return file_wallet_wallet_proto_rawDescGZIP(), []int{15}
+	return file_wallet_wallet_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *HoldResponse) GetHoldId() string {
@@ -1000,7 +920,7 @@ type CaptureHoldRequest struct {
 
 func (x *CaptureHoldRequest) Reset() {
 	*x = CaptureHoldRequest{}
-	mi := &file_wallet_wallet_proto_msgTypes[16]
+	mi := &file_wallet_wallet_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1012,7 +932,7 @@ func (x *CaptureHoldRequest) String() string {
 func (*CaptureHoldRequest) ProtoMessage() {}
 
 func (x *CaptureHoldRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_wallet_proto_msgTypes[16]
+	mi := &file_wallet_wallet_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1025,7 +945,7 @@ func (x *CaptureHoldRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureHoldRequest.ProtoReflect.Descriptor instead.
 func (*CaptureHoldRequest) Descriptor() ([]byte, []int) {
-	return file_wallet_wallet_proto_rawDescGZIP(), []int{16}
+	return file_wallet_wallet_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *CaptureHoldRequest) GetHoldId() string {
@@ -1053,7 +973,7 @@ type CaptureHoldResponse struct {
 
 func (x *CaptureHoldResponse) Reset() {
 	*x = CaptureHoldResponse{}
-	mi := &file_wallet_wallet_proto_msgTypes[17]
+	mi := &file_wallet_wallet_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1065,7 +985,7 @@ func (x *CaptureHoldResponse) String() string {
 func (*CaptureHoldResponse) ProtoMessage() {}
 
 func (x *CaptureHoldResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_wallet_proto_msgTypes[17]
+	mi := &file_wallet_wallet_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1078,7 +998,7 @@ func (x *CaptureHoldResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureHoldResponse.ProtoReflect.Descriptor instead.
 func (*CaptureHoldResponse) Descriptor() ([]byte, []int) {
-	return file_wallet_wallet_proto_rawDescGZIP(), []int{17}
+	return file_wallet_wallet_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *CaptureHoldResponse) GetTransactionId() string {
@@ -1111,7 +1031,7 @@ type ReleaseHoldRequest struct {
 
 func (x *ReleaseHoldRequest) Reset() {
 	*x = ReleaseHoldRequest{}
-	mi := &file_wallet_wallet_proto_msgTypes[18]
+	mi := &file_wallet_wallet_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1123,7 +1043,7 @@ func (x *ReleaseHoldRequest) String() string {
 func (*ReleaseHoldRequest) ProtoMessage() {}
 
 func (x *ReleaseHoldRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_wallet_wallet_proto_msgTypes[18]
+	mi := &file_wallet_wallet_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1136,7 +1056,7 @@ func (x *ReleaseHoldRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseHoldRequest.ProtoReflect.Descriptor instead.
 func (*ReleaseHoldRequest) Descriptor() ([]byte, []int) {
-	return file_wallet_wallet_proto_rawDescGZIP(), []int{18}
+	return file_wallet_wallet_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ReleaseHoldRequest) GetHoldId() string {
@@ -1165,10 +1085,7 @@ const file_wallet_wallet_proto_rawDesc = "" +
 	"\rbalance_cents\x18\x04 \x01(\x03R\fbalanceCents\x12\x1d\n" +
 	"\n" +
 	"held_cents\x18\x05 \x01(\x03R\theldCents\x12'\n" +
-	"\x0favailable_cents\x18\x06 \x01(\x03R\x0eavailableCents\"\x14\n" +
-	"\x12ListWalletsRequest\"G\n" +
-	"\x13ListWalletsResponse\x120\n" +
-	"\awallets\x18\x01 \x03(\v2\x16.wallet.WalletResponseR\awallets\"y\n" +
+	"\x0favailable_cents\x18\x06 \x01(\x03R\x0eavailableCents\"y\n" +
 	"\x0eDepositRequest\x12\x1b\n" +
 	"\twallet_id\x18\x01 \x01(\tR\bwalletId\x12!\n" +
 	"\famount_cents\x18\x02 \x01(\x03R\vamountCents\x12'\n" +
@@ -1231,12 +1148,11 @@ const file_wallet_wallet_proto_rawDesc = "" +
 	"\x11new_balance_cents\x18\x02 \x01(\x03R\x0fnewBalanceCents\x12\x16\n" +
 	"\x06forced\x18\x03 \x01(\bR\x06forced\"-\n" +
 	"\x12ReleaseHoldRequest\x12\x17\n" +
-	"\ahold_id\x18\x01 \x01(\tR\x06holdId2\xe4\b\n" +
+	"\ahold_id\x18\x01 \x01(\tR\x06holdId2\x87\b\n" +
 	"\rWalletService\x12X\n" +
 	"\fCreateWallet\x12\x1b.wallet.CreateWalletRequest\x1a\x16.wallet.WalletResponse\"\x13\x82\xd3\xe4\x93\x02\r\"\v/v1/wallets\x12W\n" +
 	"\tGetWallet\x12\x18.wallet.GetWalletRequest\x1a\x16.wallet.WalletResponse\"\x18\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/wallets/{id}\x12m\n" +
-	"\x0fGetWalletByUser\x12\x1e.wallet.GetWalletByUserRequest\x1a\x16.wallet.WalletResponse\"\"\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/wallets/user/{user_id}\x12[\n" +
-	"\vListWallets\x12\x1a.wallet.ListWalletsRequest\x1a\x1b.wallet.ListWalletsResponse\"\x13\x82\xd3\xe4\x93\x02\r\x12\v/v1/wallets\x12g\n" +
+	"\x0fGetWalletByUser\x12\x1e.wallet.GetWalletByUserRequest\x1a\x16.wallet.WalletResponse\"\"\x82\xd3\xe4\x93\x02\x1c\x12\x1a/v1/wallets/user/{user_id}\x12g\n" +
 	"\aDeposit\x12\x16.wallet.DepositRequest\x1a\x1b.wallet.TransactionResponse\"'\x82\xd3\xe4\x93\x02!\"\x1f/v1/wallets/{wallet_id}/deposit\x12j\n" +
 	"\bWithdraw\x12\x17.wallet.WithdrawRequest\x1a\x1b.wallet.TransactionResponse\"(\x82\xd3\xe4\x93\x02\"\" /v1/wallets/{wallet_id}/withdraw\x12o\n" +
 	"\bTransfer\x12\x17.wallet.TransferRequest\x1a\x1b.wallet.TransactionResponse\"-\x82\xd3\xe4\x93\x02'\"%/v1/wallets/{from_wallet_id}/transfer\x12@\n" +
@@ -1259,60 +1175,55 @@ func file_wallet_wallet_proto_rawDescGZIP() []byte {
 	return file_wallet_wallet_proto_rawDescData
 }
 
-var file_wallet_wallet_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_wallet_wallet_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_wallet_wallet_proto_goTypes = []any{
 	(*CreateWalletRequest)(nil),      // 0: wallet.CreateWalletRequest
 	(*GetWalletRequest)(nil),         // 1: wallet.GetWalletRequest
 	(*GetWalletByUserRequest)(nil),   // 2: wallet.GetWalletByUserRequest
 	(*WalletResponse)(nil),           // 3: wallet.WalletResponse
-	(*ListWalletsRequest)(nil),       // 4: wallet.ListWalletsRequest
-	(*ListWalletsResponse)(nil),      // 5: wallet.ListWalletsResponse
-	(*DepositRequest)(nil),           // 6: wallet.DepositRequest
-	(*WithdrawRequest)(nil),          // 7: wallet.WithdrawRequest
-	(*ExchangeRequest)(nil),          // 8: wallet.ExchangeRequest
-	(*TransferRequest)(nil),          // 9: wallet.TransferRequest
-	(*TransactionResponse)(nil),      // 10: wallet.TransactionResponse
-	(*ListTransactionsRequest)(nil),  // 11: wallet.ListTransactionsRequest
-	(*TransactionRecord)(nil),        // 12: wallet.TransactionRecord
-	(*ListTransactionsResponse)(nil), // 13: wallet.ListTransactionsResponse
-	(*CreateHoldRequest)(nil),        // 14: wallet.CreateHoldRequest
-	(*HoldResponse)(nil),             // 15: wallet.HoldResponse
-	(*CaptureHoldRequest)(nil),       // 16: wallet.CaptureHoldRequest
-	(*CaptureHoldResponse)(nil),      // 17: wallet.CaptureHoldResponse
-	(*ReleaseHoldRequest)(nil),       // 18: wallet.ReleaseHoldRequest
+	(*DepositRequest)(nil),           // 4: wallet.DepositRequest
+	(*WithdrawRequest)(nil),          // 5: wallet.WithdrawRequest
+	(*ExchangeRequest)(nil),          // 6: wallet.ExchangeRequest
+	(*TransferRequest)(nil),          // 7: wallet.TransferRequest
+	(*TransactionResponse)(nil),      // 8: wallet.TransactionResponse
+	(*ListTransactionsRequest)(nil),  // 9: wallet.ListTransactionsRequest
+	(*TransactionRecord)(nil),        // 10: wallet.TransactionRecord
+	(*ListTransactionsResponse)(nil), // 11: wallet.ListTransactionsResponse
+	(*CreateHoldRequest)(nil),        // 12: wallet.CreateHoldRequest
+	(*HoldResponse)(nil),             // 13: wallet.HoldResponse
+	(*CaptureHoldRequest)(nil),       // 14: wallet.CaptureHoldRequest
+	(*CaptureHoldResponse)(nil),      // 15: wallet.CaptureHoldResponse
+	(*ReleaseHoldRequest)(nil),       // 16: wallet.ReleaseHoldRequest
 }
 var file_wallet_wallet_proto_depIdxs = []int32{
-	3,  // 0: wallet.ListWalletsResponse.wallets:type_name -> wallet.WalletResponse
-	12, // 1: wallet.ListTransactionsResponse.transactions:type_name -> wallet.TransactionRecord
-	0,  // 2: wallet.WalletService.CreateWallet:input_type -> wallet.CreateWalletRequest
-	1,  // 3: wallet.WalletService.GetWallet:input_type -> wallet.GetWalletRequest
-	2,  // 4: wallet.WalletService.GetWalletByUser:input_type -> wallet.GetWalletByUserRequest
-	4,  // 5: wallet.WalletService.ListWallets:input_type -> wallet.ListWalletsRequest
-	6,  // 6: wallet.WalletService.Deposit:input_type -> wallet.DepositRequest
-	7,  // 7: wallet.WalletService.Withdraw:input_type -> wallet.WithdrawRequest
-	9,  // 8: wallet.WalletService.Transfer:input_type -> wallet.TransferRequest
-	8,  // 9: wallet.WalletService.Exchange:input_type -> wallet.ExchangeRequest
-	14, // 10: wallet.WalletService.CreateHold:input_type -> wallet.CreateHoldRequest
-	16, // 11: wallet.WalletService.CaptureHold:input_type -> wallet.CaptureHoldRequest
-	18, // 12: wallet.WalletService.ReleaseHold:input_type -> wallet.ReleaseHoldRequest
-	11, // 13: wallet.WalletService.ListTransactions:input_type -> wallet.ListTransactionsRequest
-	3,  // 14: wallet.WalletService.CreateWallet:output_type -> wallet.WalletResponse
-	3,  // 15: wallet.WalletService.GetWallet:output_type -> wallet.WalletResponse
-	3,  // 16: wallet.WalletService.GetWalletByUser:output_type -> wallet.WalletResponse
-	5,  // 17: wallet.WalletService.ListWallets:output_type -> wallet.ListWalletsResponse
-	10, // 18: wallet.WalletService.Deposit:output_type -> wallet.TransactionResponse
-	10, // 19: wallet.WalletService.Withdraw:output_type -> wallet.TransactionResponse
-	10, // 20: wallet.WalletService.Transfer:output_type -> wallet.TransactionResponse
-	10, // 21: wallet.WalletService.Exchange:output_type -> wallet.TransactionResponse
-	15, // 22: wallet.WalletService.CreateHold:output_type -> wallet.HoldResponse
-	17, // 23: wallet.WalletService.CaptureHold:output_type -> wallet.CaptureHoldResponse
-	15, // 24: wallet.WalletService.ReleaseHold:output_type -> wallet.HoldResponse
-	13, // 25: wallet.WalletService.ListTransactions:output_type -> wallet.ListTransactionsResponse
-	14, // [14:26] is the sub-list for method output_type
-	2,  // [2:14] is the sub-list for method input_type
-	2,  // [2:2] is the sub-list for extension type_name
-	2,  // [2:2] is the sub-list for extension extendee
-	0,  // [0:2] is the sub-list for field type_name
+	10, // 0: wallet.ListTransactionsResponse.transactions:type_name -> wallet.TransactionRecord
+	0,  // 1: wallet.WalletService.CreateWallet:input_type -> wallet.CreateWalletRequest
+	1,  // 2: wallet.WalletService.GetWallet:input_type -> wallet.GetWalletRequest
+	2,  // 3: wallet.WalletService.GetWalletByUser:input_type -> wallet.GetWalletByUserRequest
+	4,  // 4: wallet.WalletService.Deposit:input_type -> wallet.DepositRequest
+	5,  // 5: wallet.WalletService.Withdraw:input_type -> wallet.WithdrawRequest
+	7,  // 6: wallet.WalletService.Transfer:input_type -> wallet.TransferRequest
+	6,  // 7: wallet.WalletService.Exchange:input_type -> wallet.ExchangeRequest
+	12, // 8: wallet.WalletService.CreateHold:input_type -> wallet.CreateHoldRequest
+	14, // 9: wallet.WalletService.CaptureHold:input_type -> wallet.CaptureHoldRequest
+	16, // 10: wallet.WalletService.ReleaseHold:input_type -> wallet.ReleaseHoldRequest
+	9,  // 11: wallet.WalletService.ListTransactions:input_type -> wallet.ListTransactionsRequest
+	3,  // 12: wallet.WalletService.CreateWallet:output_type -> wallet.WalletResponse
+	3,  // 13: wallet.WalletService.GetWallet:output_type -> wallet.WalletResponse
+	3,  // 14: wallet.WalletService.GetWalletByUser:output_type -> wallet.WalletResponse
+	8,  // 15: wallet.WalletService.Deposit:output_type -> wallet.TransactionResponse
+	8,  // 16: wallet.WalletService.Withdraw:output_type -> wallet.TransactionResponse
+	8,  // 17: wallet.WalletService.Transfer:output_type -> wallet.TransactionResponse
+	8,  // 18: wallet.WalletService.Exchange:output_type -> wallet.TransactionResponse
+	13, // 19: wallet.WalletService.CreateHold:output_type -> wallet.HoldResponse
+	15, // 20: wallet.WalletService.CaptureHold:output_type -> wallet.CaptureHoldResponse
+	13, // 21: wallet.WalletService.ReleaseHold:output_type -> wallet.HoldResponse
+	11, // 22: wallet.WalletService.ListTransactions:output_type -> wallet.ListTransactionsResponse
+	12, // [12:23] is the sub-list for method output_type
+	1,  // [1:12] is the sub-list for method input_type
+	1,  // [1:1] is the sub-list for extension type_name
+	1,  // [1:1] is the sub-list for extension extendee
+	0,  // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_wallet_wallet_proto_init() }
@@ -1326,7 +1237,7 @@ func file_wallet_wallet_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_wallet_wallet_proto_rawDesc), len(file_wallet_wallet_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   19,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

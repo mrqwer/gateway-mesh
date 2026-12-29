@@ -127,24 +127,6 @@ func (r *WalletRepository) scanOne(ctx context.Context, query string, arg any) (
 	return w, nil
 }
 
-func (r *WalletRepository) List(ctx context.Context) ([]Wallet, error) {
-	rows, err := r.pool.Query(ctx, `SELECT id, user_id, currency, balance_cents, held_cents FROM wallets ORDER BY id ASC LIMIT 500`)
-	if err != nil {
-		return nil, fmt.Errorf("list wallets: %w", err)
-	}
-	defer rows.Close()
-
-	var wallets []Wallet
-	for rows.Next() {
-		var w Wallet
-		if err := rows.Scan(&w.ID, &w.UserID, &w.Currency, &w.BalanceCents, &w.HeldCents); err != nil {
-			return nil, fmt.Errorf("scan wallet: %w", err)
-		}
-		wallets = append(wallets, w)
-	}
-	return wallets, rows.Err()
-}
-
 func (r *WalletRepository) Deposit(ctx context.Context, walletID string, amountCents int64, idemKey string) (Transaction, error) {
 	dbtx, err := r.pool.Begin(ctx)
 	if err != nil {

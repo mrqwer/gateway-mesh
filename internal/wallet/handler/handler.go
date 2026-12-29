@@ -48,18 +48,6 @@ func (h *WalletHandler) GetWalletByUser(ctx context.Context, req *walletpb.GetWa
 	return toWalletResponse(w), nil
 }
 
-func (h *WalletHandler) ListWallets(ctx context.Context, _ *walletpb.ListWalletsRequest) (*walletpb.ListWalletsResponse, error) {
-	wallets, err := h.svc.ListWallets(ctx)
-	if err != nil {
-		return nil, h.mapError(err)
-	}
-	resp := &walletpb.ListWalletsResponse{Wallets: make([]*walletpb.WalletResponse, 0, len(wallets))}
-	for _, w := range wallets {
-		resp.Wallets = append(resp.Wallets, toWalletResponse(w))
-	}
-	return resp, nil
-}
-
 func (h *WalletHandler) Deposit(ctx context.Context, req *walletpb.DepositRequest) (*walletpb.TransactionResponse, error) {
 	tx, err := h.svc.Deposit(ctx, req.GetWalletId(), req.GetAmountCents(), req.GetIdempotencyKey())
 	if err != nil {

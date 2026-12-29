@@ -26,12 +26,6 @@ service WalletService {
     };
   }
 
-  rpc ListWallets(ListWalletsRequest) returns (ListWalletsResponse) {
-    option (google.api.http) = {
-      get: "/v1/wallets"
-    };
-  }
-
   // Deposit, Withdraw and Transfer are idempotent: replaying the same
   // (wallet_id, idempotency_key) pair returns the original result instead
   // of double-applying the mutation.
@@ -93,12 +87,6 @@ message WalletResponse {
   int64 balance_cents = 4;
   int64 held_cents = 5;      // reserved by card authorizations
   int64 available_cents = 6; // balance - held: what can be spent now
-}
-
-message ListWalletsRequest {}
-
-message ListWalletsResponse {
-  repeated WalletResponse wallets = 1;
 }
 
 message DepositRequest {

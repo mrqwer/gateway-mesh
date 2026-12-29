@@ -83,20 +83,6 @@ func (s *WalletService) GetWalletByUser(ctx context.Context, userID string) (rep
 	return w, err
 }
 
-// ListWallets is an admin view over every shard.
-// ponytail: concatenates full lists; paginate before shards hold millions.
-func (s *WalletService) ListWallets(ctx context.Context) ([]repository.Wallet, error) {
-	var all []repository.Wallet
-	for _, r := range s.shards {
-		ws, err := r.List(ctx)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, ws...)
-	}
-	return all, nil
-}
-
 func (s *WalletService) Deposit(ctx context.Context, walletID string, amountCents int64, idemKey string) (repository.Transaction, error) {
 	if amountCents <= 0 {
 		return repository.Transaction{}, ErrInvalidAmount
