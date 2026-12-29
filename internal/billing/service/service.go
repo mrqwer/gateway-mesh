@@ -65,8 +65,8 @@ func (s *BillingService) PayInvoice(ctx context.Context, invoiceID, walletID, id
 	}
 
 	resp, err := s.walletClient.Withdraw(ctx, &walletpb.WithdrawRequest{
-		WalletId:       walletID,
-		AmountCents:    inv.AmountCents,
+		WalletId:    walletID,
+		AmountCents: inv.AmountCents,
 		// Derived from the invoice, not the client's key: paying an invoice is
 		// idempotent by nature, so a retry without (or with a different)
 		// Idempotency-Key still cannot charge the wallet twice.

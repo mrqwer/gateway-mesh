@@ -21,7 +21,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("bootstrap failed: %v", err)
 	}
-	rates, err := fx.ParseRates(svc.Config.String("FX_RATES", "EUR=0.92,GBP=0.79,KZT=470,RUB=92"), int64(svc.Config.Int("FX_SPREAD_BPS", 50)))
+	rates, err := fx.ParseRates(svc.Config.String("FX_RATES", "EUR=0.92,GBP=0.79,KZT=470,RUB=92,JPY=157,KWD=0.307"), int64(svc.Config.Int("FX_SPREAD_BPS", 50)))
 	if err != nil {
 		log.Fatalf("fx rates: %v", err)
 	}

@@ -37,11 +37,26 @@ func ParseRates(spec string, spreadBPS int64) (Rates, error) {
 
 var errUnsupported = errors.New("unsupported currency")
 
-// Convert returns what amountOut of `from` buys in `to` after the spread,
-// rounded down (never pay out a fraction of a cent we did not receive), and
-// the effective rate.
-// ponytail: every currency is treated as having 2 minor-unit digits; JPY
-// and friends need a per-currency exponent before they can be listed.
+// minorDigits is the ISO 4217 exponent for currencies that differ from
+// the usual 2: amounts everywhere are integers of the minor unit, so 100
+// means $1.00 but ¥100 and 0.100 KWD.
+var minorDigits = map[string]int64{
+	"JPY": 0, "KRW": 0, "VND": 0, "CLP": 0, "ISK": 0, "UGX": 0, "XAF": 0, "XOF": 0,
+	"KWD": 3, "BHD": 3, "OMR": 3, "JOD": 3, "TND": 3, "LYD": 3, "IQD": 3,
+}
+
+// MinorDigits is the number of minor-unit digits of a currency.
+func MinorDigits(cur string) int64 {
+	if d, ok := minorDigits[cur]; ok {
+		return d
+	}
+	return 2
+}
+
+// Convert returns what amountOut minor units of `from` buy in `to` (minor
+// units) after the spread, rounded down (never pay out a fraction of a
+// minor unit we did not receive), and the effective rate between major
+// units, the number people quote.
 func (r Rates) Convert(from, to string, amountOut int64) (amountIn int64, rate *big.Rat, err error) {
 	pf, okF := r.PerUSD[from]
 	pt, okT := r.PerUSD[to]
@@ -51,9 +66,12 @@ func (r Rates) Convert(from, to string, amountOut int64) (amountIn int64, rate *
 	rate = new(big.Rat).Quo(pt, pf)
 	rate.Mul(rate, big.NewRat(10_000-r.SpreadBPS, 10_000))
 	in := new(big.Rat).Mul(rate, new(big.Rat).SetInt64(amountOut))
+	in.Mul(in, new(big.Rat).SetFrac(pow10(MinorDigits(to)), pow10(MinorDigits(from))))
 	q := new(big.Int).Quo(in.Num(), in.Denom()) // floor for positive values
 	if !q.IsInt64() {
 		return 0, nil, errors.New("amount too large")
 	}
 	return q.Int64(), rate, nil
 }
+
+func pow10(n int64) *big.Int { return new(big.Int).Exp(big.NewInt(10), big.NewInt(n), nil) }

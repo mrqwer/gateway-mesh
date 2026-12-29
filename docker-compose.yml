@@ -369,7 +369,7 @@ services:
     environment:
       - DATABASE_URL=postgres://postgres:password@pgbouncer:5432/fx_db?sslmode=disable
       - MIGRATE_DATABASE_URL=postgres://postgres:password@postgres:5432/fx_db?sslmode=disable
-      - FX_RATES=${FX_RATES:-EUR=0.92,GBP=0.79,KZT=470,RUB=92}
+      - FX_RATES=${FX_RATES:-EUR=0.92,GBP=0.79,KZT=470,RUB=92,JPY=157,KWD=0.307}
       - FX_SPREAD_BPS=${FX_SPREAD_BPS:-50}
       - FX_QUOTE_TTL_SECONDS=${FX_QUOTE_TTL_SECONDS:-30}
     depends_on:

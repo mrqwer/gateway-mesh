@@ -17,7 +17,9 @@ directly from outside the mesh — see `docs/ARCHITECTURE.md` §2.
   on timeout.
 - **Money**: every amount is an integer number of minor units (cents for USD), never
   a float — this is deliberate; float arithmetic on money is a classic source of
-  off-by-a-cent bugs. `amount_cents: 1500` = $15.00.
+  off-by-a-cent bugs. `amount_cents: 1500` = $15.00. The field keeps the name
+  `_cents`, but the unit follows ISO 4217: JPY has no minor unit (`1500` = ¥1500),
+  KWD has three digits (`1500` = 1.500 KWD). FX converts between them exactly.
 - **Errors**: every non-2xx response has the shape
 
   ```json

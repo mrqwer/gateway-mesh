@@ -3,7 +3,7 @@ package fx
 import "testing"
 
 func TestConvert(t *testing.T) {
-	r, err := ParseRates("EUR=0.92, KZT=470", 50)
+	r, err := ParseRates("EUR=0.92, KZT=470, JPY=157, KWD=0.307", 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -16,6 +16,10 @@ func TestConvert(t *testing.T) {
 		{"KZT", "USD", 4_700_000, 9_950, "0.002117"},    // round trip loses the spread twice
 		{"USD", "EUR", 1, 0, "0.915400"},                // 0.9154 cents floors to 0
 		{"EUR", "KZT", 999, 507_806, "508.315217"},      // 507806.9: floor, not round
+		{"USD", "JPY", 10_000, 15_621, "156.215000"},    // $100.00 -> ¥15621 (0 digits, not 1562150)
+		{"JPY", "USD", 15_700, 9_950, "0.006338"},       // ¥15700 -> $99.50
+		{"USD", "KWD", 10_000, 30_546, "0.305465"},      // $100.00 -> 30.546 KWD (3 digits)
+		{"KWD", "JPY", 1_000, 508, "508.843648"},        // 1.000 KWD -> ¥508.84, floored to ¥508
 	}
 	for _, c := range cases {
 		in, rate, err := r.Convert(c.from, c.to, c.out)
